@@ -1,0 +1,28 @@
+{
+  "user_profile": {
+    "identity": "学生",
+    "stage": "大二",
+    "field": "计算机",
+    "goals": ["通过六级", "暑假拿到实习", "做出作品集"],
+    "daily_capacity_hours": 3,
+    "current_blocker": "提不起劲，刷手机到很晚"
+  },
+  "lookback_days": 30,
+  "stagnation_days": 3,
+  "roots": ["/home/user/.doubao/agent_mode/workspace/.user_skills/agent-pulse/tests/fixtures/projects"],
+  "adapters": {
+    "aider": false,
+    "continue": false,
+    "crush": false,
+    "opencode": false,
+    "vscode": false,
+    "cursor": false,
+    "windsurf": false,
+    "cline": false,
+    "roo_code": false
+  },
+  "git": {
+    "enabled": true,
+    "max_depth": 2
+  }
+}
