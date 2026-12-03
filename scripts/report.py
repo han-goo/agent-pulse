@@ -35,6 +35,28 @@ def render_markdown(result: dict[str, Any]) -> str:
             lines.append(f"用户档案：{'；'.join(profile_bits)}")
             lines.append("")
 
+    mainline = result.get("mainline") or {}
+    if mainline:
+        lines.append(
+            "## 主线判断："
+            f"{mainline.get('identity_label', '未知')}"
+            + (f"（{mainline['stage']}）" if mainline.get("stage") else "")
+        )
+        lines.append("")
+        basis = "显式档案" if mainline.get("source") == "profile" else "本地证据"
+        lines.append(f"- 推断置信度：{mainline.get('confidence')}，依据：{basis}")
+        if mainline.get("mainline_domains"):
+            lines.append(f"- 主线领域：{'、'.join(mainline['mainline_domains'])}")
+        if mainline.get("explicit_goals"):
+            lines.append(f"- 显式目标：{'、'.join(mainline['explicit_goals'])}")
+        summary = result.get("mainline_summary") or {}
+        if summary:
+            lines.append(
+                f"- 信号构成：主线 {summary.get('mainline_signal_count')} 个"
+                f" / 非主线 {summary.get('secondary_signal_count')} 个"
+            )
+        lines.append("")
+
     snapshots = result["snapshots"]
     available = [s for s in snapshots if s.available]
     total_sessions = sum(len(s.sessions) for s in snapshots)
@@ -73,16 +95,18 @@ def render_markdown(result: dict[str, Any]) -> str:
     lines.append("## 证据信号（按优先级排序）")
     lines.append("")
     if result["ranked_signals"]:
-        lines.append("| 级别 | 分数 | 领域 | 类型 | 标题 | 最近活跃 |")
-        lines.append("|---|---|---|---|---|---|")
+        lines.append("| 级别 | 分数 | 对齐 | 领域 | 类型 | 标题 | 最近活跃 |")
+        lines.append("|---|---|---|---|---|---|---|")
         for signal in result["ranked_signals"]:
             tier = signal.factors.get("priority_tier", "P3")
             domain = signal.factors.get("domain", "")
+            alignment = signal.factors.get("alignment", 1.0)
+            mark = "" if signal.factors.get("is_mainline") else "（非主线）"
             last_active = (signal.last_active or "")[:16]
-            title = signal.title.replace("|", "\\|")
+            title = (signal.title + mark).replace("|", "\\|")
             lines.append(
-                f"| {tier} | {signal.raw_score} | {domain} "
-                f"| {signal.kind} | {title} | {last_active} |"
+                f"| {tier} | {signal.raw_score} | {alignment} "
+                f"| {domain} | {signal.kind} | {title} | {last_active} |"
             )
     else:
         lines.append("未检测到证据信号。")
