@@ -91,7 +91,7 @@ PROJECT_CWD = ('草稿', '记账', '日常问答')
 SELF_MARK = ('我的', '我们', '本课题组', '我课题组', '本校', '本人')
 
 NUM_RE = re.compile(r'\d+')
-PUNCT_RE = re.compile(r'#[_\-\s]+')
+PUNCT_RE = re.compile(r'[#_\-\s]+')
 CLUSTER_RE = re.compile(r'\d|任务|题|模型|评分|质检')
 
 
