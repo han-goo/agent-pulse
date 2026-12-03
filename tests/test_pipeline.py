@@ -51,7 +51,7 @@ class PipelineTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name)
         self._saved = {k: os.environ.get(k) for k in
-                       ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+t                       ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
                         "XDG_CONFIG_HOME", "XDG_DATA_HOME")}
         # Point every platform's home and data-directory variables at the
         # temp tree so fixtures never touch the real user profile on Windows.
@@ -118,7 +118,7 @@ class PipelineTests(unittest.TestCase):
             _msg("user", "<environment_context>\n机器环境说明……",
                  "2026-11-10T10:00:00+00:00"),
             _msg("user", "实现 ota_cleaner.py 并清除痕迹",
-                 "2026-11-10T10:01:00+00:00"),
+                 "2026-11-01T10:01:00+00:00"),
             _event("error", "运行失败：模块导入错误",
                    "2026-11-10T10:05:00+00:00"),
             _event("agent_message",
@@ -405,6 +405,57 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(c1.work_kind, WORK_GIG)
         self.assertEqual(c2.work_kind, WORK_GIG)
         self.assertFalse(any("复用资产" in s for s in c1.durable_signals))
+
+    def test_openclaw_ops_is_gig(self):
+        # Operating a third-party tool (gateway/config troubleshooting) is
+        # one-off ops, not a reusable personal asset.
+        from classify import classify_all
+        from models import WORK_GIG
+        gw = _conv("op1", "openclaw网关已运行",
+                   ["openclaw gateway 启动，配置错误，帮我看终端日志",
+                    "这是终端输出，给你一个能直接复制使用的版本"])
+        classify_all([gw])
+        self.assertEqual(gw.work_kind, WORK_GIG)
+        self.assertTrue(any("第三方工具运维" in s for s in gw.gig_signals))
+        self.assertFalse(any("个人工具链配置" in s for s in gw.durable_signals))
+
+
+class TopicTests(unittest.TestCase):
+    def _topic_conv(self, cid, cwd):
+        from models import Conversation, Message
+        ts = "2026-12-01T09:00:00+00:00"
+        return Conversation(
+            id=cid, source="codex", cwd=cwd,
+            title="我是安徽农业大学硕士，请你针对性的…",
+            started_at=ts, last_active="2026-12-01T09:30:00+00:00",
+            messages=[
+                Message(id=f"{cid}-u0", source="codex", conversation_id=cid,
+                        role="user", text="我是安徽农业大学硕士，请你针对性的帮我",
+                        ts=ts),
+                Message(id=f"{cid}-u1", source="codex", conversation_id=cid,
+                        role="user",
+                        text="补充，我的硕士课题是：基于作业质量在线反馈的油菜直播机种床整备技术与装备",
+                        ts="2026-12-01T09:10:00+00:00"),
+            ])
+
+    def test_topic_extracted(self):
+        from understand import understand
+        conv = understand(self._topic_conv("t1", "E:/proj/a"), reference_dt=REF)
+        self.assertEqual(
+            conv.topic, "基于作业质量在线反馈的油菜直播机种床整备技术与装备")
+
+    def test_same_topic_merged_without_shared_file(self):
+        from understand import understand_all
+        from aggregate import aggregate
+        convs = understand_all([
+            self._topic_conv("t1", "E:/proj/a"),
+            self._topic_conv("t2", "E:/proj/b"),
+        ], reference_dt=REF)
+        threads = aggregate(convs)
+        matched = [t for t in threads
+                   if t.topic == "基于作业质量在线反馈的油菜直播机种床整备技术与装备"]
+        self.assertEqual(len(matched), 1)
+        self.assertEqual(len(matched[0].conversation_ids), 2)
 
 
 if __name__ == "__main__":
