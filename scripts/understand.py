@@ -218,7 +218,7 @@ def _stale_days(conv: Conversation, reference_dt: datetime) -> int:
     return max(0, (reference_dt - last_dt).days)
 
 
-def _recency_weight(stale: int) -> int:
+def _recency_weight(stale: int) -> float:
     if stale <= 30:
         return 1.0
     if stale <= 90:
@@ -243,6 +243,6 @@ def _decide_status(conv, cancelled, blocker, outputs, open_decisions) -> str:
 def understand_all(conversations: list[Conversation],
                    reference_dt: datetime | None = None,
                    profile: UserProfile | None = None) -> list[Conversation]:
-    reference_dt = datetime.now(timezone.utc)
+    reference_dt = reference_dt or datetime.now(timezone.utc)
     profile = profile or UserProfile()
     return [understand(c, reference_dt, profile) for c in conversations]
