@@ -8,7 +8,8 @@ instead of padding it. User corrections suppress actions they have rejected.
 """
 from __future__ import annotations
 
-from models import (Conversation, Correction, GoalThread, Recommendation)
+from models import (WORK_DURABLE, Conversation, Correction, GoalThread,
+                    Recommendation)
 from infer import Assessment
 
 TARGET = 20
@@ -25,8 +26,8 @@ def build(assessments: list[Assessment],
             continue
         convs = [by_id[cid] for cid in assessment.thread.conversation_ids
                  if cid in by_id]
-        if convs and all(c.query_only for c in convs):
-            continue  # closed Q&A (incl. one-offs) carries no action to advance
+        if assessment.thread.work_kind != WORK_DURABLE:
+            continue  # main list keeps only compounding, reusable work
         rec = _recommendation(assessment, convs)
         if rec:
             candidates.append(rec)
@@ -58,7 +59,7 @@ def _recommendation(assessment: Assessment, convs: list[Conversation]
     elif assessment.stage == "near_delivery":
         action = f"完成「{thread.title}」的最后验证并交付现有成果"
         rationale = f"重要性 {assessment.importance}；已有产出，低成本收尾的回报高于重新开工"
-        first_step = "跑一次验证或检查清单，列出交付前剩余项"
+        first_step = "用 5–30 分钟跑一次验证或检查清单，列出交付前剩余项"
         done_when = "验证通过且成果处于可交付/可提交状态"
     else:
         action = f"为「{thread.title}」定义一个本周可完成的最小交付物并启动"
