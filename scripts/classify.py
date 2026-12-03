@@ -59,7 +59,6 @@ GENERIC_STEMS = frozenset({
     "screenshot", "clipboard", "canonical", "review",
 })
 _LEAD_NUM_RE = re.compile(r"^\d+[_\-]")
-_VER_TAIL_RE = re.compile(r"[_\-]?v?\d+$")
 
 # --- Gig signals ------------------------------------------------------------
 # Numbered task id, standard answer, model-scoring action, spreadsheet drill.
@@ -83,9 +82,10 @@ GIG_CWD_WORDS = (
 )
 # In-text markers that an evaluation/annotation run is being executed.
 EXEC_MARKERS = ("试标", "rubrics", "评分细则", "评分表", "标注任务")
-# Personal-business wording that suppresses the question-word gig rule.
+# Personal-business wording that suppresses the numbered-id and question rules.
 PERSONAL_PROTECT_WORDS = (
     "求职", "简历", "择业", "合同", "协议", "辞退", "外包", "我家", "我的",
+    "论文", "开题", "书稿", "期刊",
 )
 
 # --- Durable signals --------------------------------------------------------
@@ -133,8 +133,11 @@ def _norm_file(raw: str) -> str | None:
     # Reduce to core stems (drop a leading number and version suffix) and reject
     # generic pipeline/utility names such as verify.py / gen_extra.py / 00_table.
     core = _LEAD_NUM_RE.sub("", stem)
-    core = _VER_TAIL_RE.sub("", core)
-    stems = set(re.split(r"[_\-]", core))
+    core = re.sub(r"\d+", "", core)          # gen3 -> gen, v3 -> v
+    core = core.strip("_-.")
+    stems = {s for s in re.split(r"[_\-]", core) if s}
+    if not stems:                             # pure version/number, e.g. v3
+        return None
     if stems & GENERIC_STEMS:
         return None
     return base
@@ -180,8 +183,11 @@ def _gig_signals(conv: Conversation, registry: Counter) -> list[str]:
         match = pat.search(title)
         if not match:
             continue
-        # An owned product suppresses the numbered-id rule (e.g. 61004-词光).
-        if idx == 0 and any(w in title for w in OWNED_PRODUCT_WORDS):
+        # Numbered-id rule yields to owned products and personal academic
+        # entities (e.g. 61004-词光, 1126-硕士论文开题).
+        if idx == 0 and (
+                any(w in title for w in OWNED_PRODUCT_WORDS)
+                or any(w in title for w in PERSONAL_PROTECT_WORDS)):
             continue
         signals.append(f"计件特征：{match.group(0)}")
     # Question-bank wording, unless personal-business wording protects it.
@@ -253,13 +259,18 @@ def _classify_one(conv: Conversation, registry: Counter,
     gig = _gig_signals(conv, registry)
     durable = _durable_signals(conv, reuse, id_map)
 
-    # Positive durable evidence wins; otherwise a gig rule classifies it;
-    # with neither, leave it unknown rather than force a label.
-    if durable:
+    # An owned product is the strongest positive claim and stays durable even
+    # when its folder looks numbered.
+    if any(s.startswith("自有产品迭代") for s in durable):
         conv.work_kind = WORK_DURABLE
         conv.gig_signals, conv.durable_signals = gig, durable
     elif gig:
+        # Piecework context wins: files shared inside a piecework pipeline are
+        # not reusable assets, so reuse never overrides a real gig signal.
         conv.work_kind = WORK_GIG
+        conv.gig_signals, conv.durable_signals = gig, durable
+    elif durable:
+        conv.work_kind = WORK_DURABLE
         conv.gig_signals, conv.durable_signals = gig, durable
     else:
         conv.work_kind = WORK_UNKNOWN
