@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass, field
 
 from core import stable_id
+from classify import _norm_file
 from models import (COVERAGE_INDEX, WORK_DURABLE, WORK_GIG, WORK_UNKNOWN,
                     Conversation, GoalThread, TimelineEvent)
 
@@ -54,10 +55,7 @@ def _specific_files(text: str) -> set:
     out = set()
     for match in FILE_RE.findall(text):
         fl = match.lower().replace("\\", "/").lstrip("./")
-        if fl in GENERIC_FILES:
-            continue
-        base = fl.split("/")[-1]
-        if len(base) >= 5:  # require a distinctive basename
+        if _norm_file(fl):  # unified real-file validation, same as classify
             out.add(fl)
     return out
 
