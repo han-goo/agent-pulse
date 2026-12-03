@@ -73,6 +73,24 @@ def _is_promise(text: str) -> bool:
 TITLE_LIMIT = 26
 # Leading lines that describe attachments or templates, not the real request.
 _NOISE_PREFIX = ("#", "file", "image attachment", "distinguish")
+# Explicit "my topic/title is: ..." declarations; the full name after the
+# colon is captured so the opening self-introduction is not mistaken for the
+# task. Stops at any sentence punctuation or newline.
+TOPIC_RE = re.compile(
+    r'(?:硕士|博士|研究)?(?:课题|题目|主题|项目名称?)\s*[是为：:]+\s*'
+    r'([^\n，。；,;？?！!]{4,60})')
+
+
+def extract_topic(user: list[Message]) -> str:
+    """Recover the full real task name declared in the user messages."""
+    for m in user:
+        hit = TOPIC_RE.search(m.text or "")
+        if not hit:
+            continue
+        topic = hit.group(1).strip().lstrip("：:").strip("\"'“”‘’")
+        if len(topic) >= 4:
+            return topic
+    return ""
 
 
 def derive_title(text: str) -> str:
@@ -126,6 +144,7 @@ def understand(conv: Conversation, reference_dt: datetime | None = None,
     tools = tool_events(conv)
     user = [m for m in effective if m.role == ROLE_USER]
     assistant = [m for m in effective if m.role == ROLE_ASSISTANT]
+    conv.topic = extract_topic(user)
 
     intent: list[Evidence] = [_ev(user[0])] if user else []
 
@@ -199,7 +218,7 @@ def _stale_days(conv: Conversation, reference_dt: datetime) -> int:
     return max(0, (reference_dt - last_dt).days)
 
 
-def _recency_weight(stale: int) -> float:
+def _recency_weight(stale: int) -> int:
     if stale <= 30:
         return 1.0
     if stale <= 90:
@@ -224,6 +243,6 @@ def _decide_status(conv, cancelled, blocker, outputs, open_decisions) -> str:
 def understand_all(conversations: list[Conversation],
                    reference_dt: datetime | None = None,
                    profile: UserProfile | None = None) -> list[Conversation]:
-    reference_dt = reference_dt or datetime.now(timezone.utc)
+    reference_dt = datetime.now(timezone.utc)
     profile = profile or UserProfile()
     return [understand(c, reference_dt, profile) for c in conversations]
