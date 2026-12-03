@@ -22,16 +22,25 @@ GENERIC_TERMS = {
     "code", "project", "thesis", "resume", "file", "help", "need", "want",
     "please", "thing", "issue", "task", "with", "that", "this", "have",
 }
-MERGE_THRESHOLD = 0.4
 
 
 @dataclass
 class _Features:
     conv_id: str
+    cwd: str = ""
     paths: set = field(default_factory=set)
     files: set = field(default_factory=set)
     project: str = ""
     keywords: set = field(default_factory=set)
+
+
+# File names too common to identify one deliverable; ignored for merging.
+GENERIC_FILES = frozenset({
+    "config.json", "package.json", "package-lock.json", "readme.md",
+    "workspace.json", "tsconfig.json", ".gitignore", "database.db",
+    "index.js", "index.ts", "main.py", "app.py", "requirements.txt",
+    "makefile", "state.vscdb", "tasks-index.sqlite", "workbuddy.db",
+})
 
 
 def _project_name(conv: Conversation) -> str:
@@ -40,28 +49,44 @@ def _project_name(conv: Conversation) -> str:
     return ""
 
 
+def _specific_files(text: str) -> set:
+    out = set()
+    for match in FILE_RE.findall(text):
+        fl = match.lower().replace("\\", "/").lstrip("./")
+        if fl in GENERIC_FILES:
+            continue
+        base = fl.split("/")[-1]
+        if len(base) >= 5:  # require a distinctive basename
+            out.add(fl)
+    return out
+
+
 def _features(conv: Conversation) -> _Features:
     text = " ".join([conv.title or ""]
                     + [e.text for e in conv.insight.initial_intent])
-    paths = {conv.cwd} if conv.cwd else set()
-    files = set(FILE_RE.findall(text))
     keywords = {w.lower() for w in WORD_RE.findall(text)
                 if w.lower() not in GENERIC_TERMS}
-    return _Features(conv.id, paths, files, _project_name(conv), keywords)
+    return _Features(
+        conv_id=conv.id, cwd=conv.cwd or "",
+        paths={conv.cwd} if conv.cwd else set(),
+        files=_specific_files(text), project=_project_name(conv),
+        keywords=keywords)
 
 
-def _similarity(a: _Features, b: _Features) -> tuple[float, list]:
-    score = 0.0
-    if a.files & b.files:
-        score += 0.5
-    if a.paths & b.paths:
-        score += 0.35
-    if a.project and a.project == b.project:
-        score += 0.3
-    concrete = sorted((a.keywords & b.keywords) - GENERIC_TERMS)
-    if concrete:
-        score += min(0.3, 0.1 * len(concrete))
-    return score, concrete
+def _strong_link(a: _Features, b: _Features) -> tuple[float, str]:
+    """Strong evidence only: a shared specific deliverable file.
+
+    Same cwd alone is not enough: one working directory can hold many
+    distinct tasks (real-machine data shows unrelated prompts in one folder).
+    """
+    shared = a.files & b.files
+    if shared:
+        return 0.55, "file:" + sorted(shared)[0]
+    return 0.0, ""
+
+
+def _weak_overlap(a: _Features, b: _Features) -> set:
+    return (a.keywords & b.keywords) - GENERIC_TERMS
 
 
 def _union(features: list[_Features]) -> list[list[int]]:
@@ -75,11 +100,12 @@ def _union(features: list[_Features]) -> list[list[int]]:
 
     for i in range(len(features)):
         for j in range(i + 1, len(features)):
-            score, concrete = _similarity(features[i], features[j])
-            if score >= MERGE_THRESHOLD:
-                ri, rj = find(i), find(j)
-                if ri != rj:
-                    parent[ri] = rj
+            strong, _ = _strong_link(features[i], features[j])
+            if strong < 0.5:
+                continue  # keyword overlap alone never merges distinct goals
+            ri, rj = find(i), find(j)
+            if ri != rj:
+                parent[ri] = rj
     groups: dict[int, list[int]] = {}
     for idx in range(len(features)):
         groups.setdefault(find(idx), []).append(idx)
@@ -140,7 +166,7 @@ def aggregate(conversations: list[Conversation]) -> list[GoalThread]:
             thread.merge_notes.append("单会话目标，未发现跨工具接力证据")
         else:
             thread.merge_notes.append(
-                f"由 {len(convs)} 个会话基于共享文件/路径/具体词合并")
+                f"由 {len(convs)} 个会话基于共享具体交付文件合并")
         threads.append(thread)
     return sorted(threads, key=lambda t: t.timeline[-1].date if t.timeline else "",
                   reverse=True)
@@ -152,16 +178,26 @@ def _confidence(features, cluster) -> float:
     scores = []
     for i in range(len(cluster)):
         for j in range(i + 1, len(cluster)):
-            score, _ = _similarity(features[cluster[i]], features[cluster[j]])
-            scores.append(score)
+            a, b = features[cluster[i]], features[cluster[j]]
+            strong, _ = _strong_link(a, b)
+            weak = _weak_overlap(a, b)
+            bonus = min(0.2, 0.05 * len(weak))
+            if a.cwd and a.cwd == b.cwd:
+                bonus += 0.1  # same folder supports but never proves a merge
+            scores.append(strong + bonus)
     return max(scores) if scores else 0.5
 
 
+def _meaningful(title: str) -> bool:
+    t = title.strip("… ，。,;")
+    return len(t) >= 2 and not t.isdigit()
+
+
 def _pick_title(convs: list[Conversation]) -> str:
-    titled = [c for c in convs if c.title]
+    titled = [c for c in convs if c.title and _meaningful(c.title)]
     if not titled:
-        return convs[0].id
-    return sorted(titled, key=lambda c: len(c.title))[-1].title
+        return "未命名目标"
+    return sorted(titled, key=lambda c: len(c.title))[0].title
 
 
 def _facts(convs: list[Conversation]) -> list[str]:
@@ -174,7 +210,7 @@ def _facts(convs: list[Conversation]) -> list[str]:
     return facts
 
 
-def _inferences(convs: list[Conversation]) -> list[str]:
+def _inferences(convs: list[str]) -> list[str]:
     infs = []
     if len({c.source for c in convs}) > 1:
         infs.append("推断：这是同一目标在多个 Agent 间的接力（基于具体证据，非通用词）")
