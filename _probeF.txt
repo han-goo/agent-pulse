@@ -1,0 +1,1 @@
+test f-string: f"个人项目建设：{'、'.join(ent[:2])}（{'、'.join(build[:2])}）"
