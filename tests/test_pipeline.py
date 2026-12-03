@@ -51,8 +51,14 @@ class PipelineTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name)
         self._saved = {k: os.environ.get(k) for k in
-                       ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME")}
+h                       ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+                        "XDG_CONFIG_HOME", "XDG_DATA_HOME")}
+        # Point every platform's home and data-directory variables at the
+        # temp tree so fixtures never touch the real user profile on Windows.
         os.environ["HOME"] = str(self.home)
+        os.environ["USERPROFILE"] = str(self.home)
+        os.environ["APPDATA"] = str(self.home / "AppData" / "Roaming")
+        os.environ["LOCALAPPDATA"] = str(self.home / "AppData" / "Local")
         os.environ["XDG_CONFIG_HOME"] = str(self.home / ".config")
         os.environ["XDG_DATA_HOME"] = str(self.home / ".local" / "share")
         dirs = data_dirs()
@@ -180,6 +186,17 @@ class PipelineTests(unittest.TestCase):
              "text": "机器学习是一种让计算机从数据中学习的方法"}]}},
         ])
 
+        # --- Scenario I: identity question even with a cwd (model-id slash) ---
+        ident = self.home / ".claude" / "projects" / "idq" / "id.jsonl"
+        _write(ident, [
+            {"type": "user", "timestamp": "2026-11-20T09:00:00+00:00",
+             "cwd": str(self.home / "someworkspace"),
+             "message": {"content": "你是什么大模型？你是哪个版本？"}},
+            {"type": "assistant", "timestamp": "2026-11-20T09:01:00+00:00",
+             "message": {"content": [{"type": "text",
+             "text": "我是AI助手，当前模型标识是 vendor/model-name，仅供参考"}]}},
+        ])
+
     def test_end_to_end(self):
         result = agent_pulse.run_pipeline({})
         convs = result["conversations"]
@@ -212,6 +229,53 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(len(old), 1)
         self.assertTrue(old[0].one_shot)
         self.assertLessEqual(old[0].weight, 0.3)
+
+    def test_identity_question_filtered(self):
+        result = agent_pulse.run_pipeline({})
+        ident = [c for c in result["conversations"]
+                 if "你是什么大模型" in (c.title or "")]
+        self.assertEqual(len(ident), 1)
+        self.assertTrue(ident[0].meta_identity)
+        self.assertTrue(ident[0].query_only)
+        # The identity thread yields no recommendation even with a cwd.
+        flat = " ".join(r.action for r in result["recommendations"])
+        self.assertNotIn("你是什么大模型", flat)
+
+    def test_profile_workload_threshold(self):
+        from models import Conversation, Message, UserProfile
+        ts = "2026-11-08T09:00:00+00:00"  # 25 days before REF
+
+        def build():
+            return Conversation(
+                id="q25", source="test", cwd=None, started_at=ts,
+                last_active="2026-11-08T09:01:00+00:00",
+                messages=[
+                    Message(id="u", source="test", conversation_id="q25",
+                            role="user", text="合肥明天天气怎么样", ts=ts),
+                    Message(id="a", source="test", conversation_id="q25",
+                            role="assistant", text="明天多云。",
+                            ts="2026-11-08T09:01:00+00:00"),
+                ])
+
+        medium = understand_mod.understand(build(), reference_dt=REF,
+                                           profile=UserProfile())
+        self.assertTrue(medium.query_only)
+        self.assertFalse(medium.one_shot)      # 25 < medium threshold 30
+        high = UserProfile(parallel_workload="high",
+                           one_shot_stale_days=21, one_shot_weight=0.25)
+        highc = understand_mod.understand(build(), reference_dt=REF,
+                                          profile=high)
+        self.assertTrue(highc.one_shot)        # 25 >= high threshold 21
+        self.assertLessEqual(highc.weight, 0.25)
+
+    def test_workload_mapping(self):
+        import profile as profile_mod
+        prof_path = self.home / "p-high.json"
+        prof_path.write_text(
+            json.dumps({"parallel_workload": "high"}), encoding="utf-8")
+        prof = profile_mod.load(prof_path)
+        self.assertEqual(prof.one_shot_stale_days, 21)
+        self.assertEqual(prof.one_shot_weight, 0.25)
 
     def test_duplicate_context_dedup(self):
         # Same injected text appearing twice in one conversation is collapsed.
