@@ -38,6 +38,14 @@ SRC_EXPORT = "export_required"
 SRC_NOT_FOUND = "not_found"
 SRC_FAILED = "failed"
 
+# Work nature: how an effort pays off ------------------------------------------
+# gig      one effort -> one deliverable, closed and not reused (e.g. AI scoring)
+# durable  one effort -> repeated deliverables / compounding personal growth
+# unknown  not enough evidence either way; never forced into a bucket
+WORK_GIG = "gig"
+WORK_DURABLE = "durable"
+WORK_UNKNOWN = "unknown"
+
 
 @dataclass
 class Message:
@@ -91,6 +99,9 @@ class Conversation:
     meta_identity: bool = False  # question about the AI itself, not a life goal
     stale_days: int = 0       # days between last activity and the run date
     weight: float = 1.0       # importance multiplier; one-shots and stale chats decay
+    work_kind: str = WORK_UNKNOWN   # gig | durable | unknown
+    gig_signals: list[str] = field(default_factory=list)
+    durable_signals: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -115,6 +126,7 @@ class GoalThread:
     merge_notes: list[str] = field(default_factory=list)
     facts: list[str] = field(default_factory=list)
     inferences: list[str] = field(default_factory=list)
+    work_kind: str = WORK_UNKNOWN   # rolled up from member conversations
 
 
 @dataclass
