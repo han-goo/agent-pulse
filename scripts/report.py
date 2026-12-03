@@ -146,6 +146,6 @@ def _coverage_table(coverage) -> list[str]:
 def _coverage_note(coverage) -> str:
     export = [s.product for s in coverage if s.status == "export_required"]
     if not export:
-        return "_只有读到有意义正文的才计入工作内容覆盖率。_"
+        return "_只有读到有意义正文的会话才计入工作内容覆盖率。_"
     return ("_以下来源本地加密，需官方导出后用导入器读取："
             f"{', '.join(export)}。详见 references/import-guide.md。_")
