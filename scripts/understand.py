@@ -14,14 +14,26 @@ from datetime import datetime, timezone
 from core import iso_to_dt
 from models import (Evidence, Insight, KIND_ERROR, KIND_TOOL_CALL,
                     KIND_TOOL_RESULT, ROLE_ASSISTANT, ROLE_USER,
-                    Conversation, Message)
+                    Conversation, Message, UserProfile)
 from normalize import effective_messages, tool_events
 
-# A single turn that has sat untouched for this long is treated as a one-off.
-STALE_DAYS = 30
-ONE_SHOT_WEIGHT = 0.3
 # Looks like a project/file/code reference rather than a generic question.
 PROJECT_HINT = re.compile(r"[\\/][\w .\-]+|[\w\-]+\.(py|js|ts|md|json|docx|xlsx|pdf|cpp|c|h|java|go|rs)|```|def |class |function ")
+# A concrete file/code artifact. Bare slashes (model ids, URLs) are excluded so
+# an identity answer quoting "vendor/model-name" is not mistaken for project work.
+REAL_DELIVERABLE = re.compile(
+    r"[\w\-]+\.(py|js|ts|md|json|docx|xlsx|pdf|cpp|c|h|java|go|rs)|"
+    r"```|def |class |function ", re.I)
+# Questions about the AI itself (identity/version) are never a user life goal.
+IDENTITY_QUERY = re.compile(
+    r"你是什么大模型|你是什么模型|你是哪个模型|你是谁|你是[0-9]|"
+    r"模型身份|模型版本|什么大模型|询问.{0,6}身份|哪个版本|"
+    r"what model|who are you|which model", re.I)
+# Infrastructure/streaming failures rather than the user's own work blocker.
+PLATFORM_ERROR = re.compile(
+    r"quota exceeded|rate limit|media type|stream error|data-error|"
+    r"application/octet|network error|bad gateway|timed out|timeout|"
+    r"\b50[023]\b|connection (reset|refused|aborted)", re.I)
 
 EMPHASIS_MARKERS = (
     "必须", "一定要", "不要", "不能", "注意", "要求", "约束", "记住",
@@ -40,7 +52,8 @@ CANCEL_MARKERS = ("取消", "不用了", "算了", "放弃", "先不", "不需�
                   "cancel", "never mind", "abort")
 BLOCKER_MARKERS = ("报错", "失败", "无法", "不能", "卡住", "错误", "异常",
                    "error", "failed", "cannot", "unable")
-DECISION_MARKERS = ("还是", "哪个", "要不要", "是否", "选哪", "怎么选", "？", "?")
+DECISION_MARKERS = ("还是", "哪个", "要不要", "是否", "选哪", "怎么选",
+                    "如何选", "哪一个", "哪种")
 
 
 def _ev(message: Message, limit: int = 240) -> Evidence:
@@ -57,7 +70,58 @@ def _is_promise(text: str) -> bool:
     return _contains(head, PROMISE_MARKERS) and not _contains(text, OUTPUT_MARKERS)
 
 
-def understand(conv: Conversation, reference_dt: datetime | None = None) -> Conversation:
+TITLE_LIMIT = 26
+# Leading lines that describe attachments or templates, not the real request.
+_NOISE_PREFIX = ("#", "file", "image attachment", "distinguish")
+
+
+def derive_title(text: str) -> str:
+    """Reduce a long raw prompt (or short title) to a concise goal name."""
+    raw = text or ""
+    if "My request:" in raw:
+        raw = raw.split("My request:", 1)[1]
+    lines = []
+    for ln in raw.splitlines():
+        s = ln.strip().rstrip("\\").strip()
+        if not s or s.lower().startswith(_NOISE_PREFIX):
+            continue
+        lines.append(s)
+    base = " ".join(lines) if lines else " ".join(raw.split())
+    base = re.sub(r"\s+", " ", base.replace("\\", " ")).strip(" ，。；,;")
+    if not base or len(base) < 2 or base.isdigit():
+        return "未命名目标"
+    if len(base) > TITLE_LIMIT:
+        base = base[:TITLE_LIMIT].rstrip(" ，。；,;") + "…"
+    return base
+
+
+def _is_query_only(conv: Conversation, user: list[Message], tools: list) -> bool:
+    """A closed Q&A: one bare turn with no tool/output/decision/project clue."""
+    if len(user) != 1 or tools:
+        return False
+    ins = conv.insight
+    real_blocker = [b for b in ins.blocker if not PLATFORM_ERROR.search(b.text)]
+    if ins.outputs or ins.emphasis or ins.open_decisions or real_blocker:
+        return False
+    if conv.cwd or PROJECT_HINT.search(user[0].text):
+        return False
+    return True
+
+
+def _is_identity_chat(user: list[Message]) -> bool:
+    """A question purely about the AI's own identity/version, not a life goal."""
+    if not user:
+        return False
+    text = " ".join(m.text for m in user)
+    if not IDENTITY_QUERY.search(text):
+        return False
+    # A real file/code artifact means the conversation also carries actual work.
+    return not bool(REAL_DELIVERABLE.search(text))
+
+
+def understand(conv: Conversation, reference_dt: datetime | None = None,
+               profile: UserProfile | None = None) -> Conversation:
+    profile = profile or UserProfile()
     effective = effective_messages(conv)
     tools = tool_events(conv)
     user = [m for m in effective if m.role == ROLE_USER]
@@ -75,7 +139,7 @@ def understand(conv: Conversation, reference_dt: datetime | None = None) -> Conv
 
     outputs = []
     for m in assistant:
-        if _is_promise(m.text):
+        if m.kind == KIND_ERROR or _is_promise(m.text):
             continue
         if _contains(m.text, STRONG_DELIVERY):
             outputs.append(_ev(m))
@@ -84,7 +148,8 @@ def understand(conv: Conversation, reference_dt: datetime | None = None) -> Conv
     if not outputs and assistant:
         # A substantial final assistant answer is treated as a candidate output.
         last = assistant[-1]
-        if len(last.text) > 200 and not _is_promise(last.text):
+        if (last.kind != KIND_ERROR and len(last.text) > 200
+                and not _is_promise(last.text)):
             outputs.append(_ev(last))
 
     # Explicit error events and user-reported problems count; an assistant
@@ -114,12 +179,16 @@ def understand(conv: Conversation, reference_dt: datetime | None = None) -> Conv
         outputs=outputs, blocker=blocker, open_decisions=open_decisions)
     conv.status = _decide_status(conv, cancelled, blocker, outputs, open_decisions)
 
+    conv.title = derive_title(conv.title or (user[0].text if user else ""))
     reference_dt = reference_dt or datetime.now(timezone.utc)
     conv.stale_days = _stale_days(conv, reference_dt)
-    conv.one_shot = _classify_one_shot(conv, user, tools, conv.stale_days)
+    conv.meta_identity = _is_identity_chat(user)
+    conv.query_only = conv.meta_identity or _is_query_only(conv, user, tools)
+    conv.one_shot = (conv.query_only
+                     and conv.stale_days >= profile.one_shot_stale_days)
     conv.weight = _recency_weight(conv.stale_days)
     if conv.one_shot:
-        conv.weight = min(conv.weight, ONE_SHOT_WEIGHT)
+        conv.weight = min(conv.weight, profile.one_shot_weight)
     return conv
 
 
@@ -128,18 +197,6 @@ def _stale_days(conv: Conversation, reference_dt: datetime) -> int:
     if last_dt is None:
         return 0
     return max(0, (reference_dt - last_dt).days)
-
-
-def _classify_one_shot(conv: Conversation, user, tools, stale: int) -> bool:
-    # A deep multi-project user's real goals carry tools, outputs, emphasis or
-    # decisions; a single bare turn left untouched is most likely a one-off query.
-    if len(user) != 1 or stale < STALE_DAYS:
-        return False
-    if tools or conv.insight.outputs or conv.insight.emphasis or conv.insight.open_decisions:
-        return False
-    if conv.cwd or PROJECT_HINT.search(user[0].text):
-        return False
-    return True
 
 
 def _recency_weight(stale: int) -> float:
@@ -165,6 +222,8 @@ def _decide_status(conv, cancelled, blocker, outputs, open_decisions) -> str:
 
 
 def understand_all(conversations: list[Conversation],
-                   reference_dt: datetime | None = None) -> list[Conversation]:
+                   reference_dt: datetime | None = None,
+                   profile: UserProfile | None = None) -> list[Conversation]:
     reference_dt = reference_dt or datetime.now(timezone.utc)
-    return [understand(c, reference_dt) for c in conversations]
+    profile = profile or UserProfile()
+    return [understand(c, reference_dt, profile) for c in conversations]
