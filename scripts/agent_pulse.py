@@ -188,7 +188,7 @@ def cmd_correct(args) -> int:
     return 0
 
 
-def build_parser() -> argparseParser:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Agent Pulse")
     sub = parser.add_subparsers(dest="command", required=True)
 
