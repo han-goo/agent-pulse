@@ -4,7 +4,7 @@ Conversations are grouped into goal threads using concrete evidence: shared
 project directories, file names/deliverables and overlapping specific terms.
 Generic words such as "thesis", "project" or "resume" alone never trigger a
 merge, and exact duplicates are counted once. Each thread carries a timeline
-and a confidence score so weak links stay visible rather than asserted.
+and a confidence score so weak links stay visible rather than being asserted.
 """
 from __future__ import annotations
 
@@ -179,7 +179,7 @@ def _confidence(features, cluster) -> float:
         return 0.5
     scores = []
     for i in range(len(cluster)):
-        for j in range(i + 1, len(features)):
+        for j in range(i + 1, len(cluster)):
             a, b = features[cluster[i]], features[cluster[j]]
             strong, _ = _strong_link(a, b)
             weak = _weak_overlap(a, b)
