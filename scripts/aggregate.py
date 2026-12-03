@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field
 
 from core import stable_id
-from classify import _norm_file
+from classify import SEP, _norm_file
 from models import (COVERAGE_INDEX, WORK_DURABLE, WORK_GIG, WORK_UNKNOWN,
                     Conversation, GoalThread, TimelineEvent)
 
@@ -33,6 +33,8 @@ class _Features:
     paths: set = field(default_factory=set)
     files: set = field(default_factory=set)
     project: str = ""
+    topic: str = ""
+    title_key: str = ""
     keywords: set = field(default_factory=set)
 
 
@@ -49,6 +51,10 @@ def _project_name(conv: Conversation) -> str:
     if conv.cwd:
         return re.split(r"[\\/]", conv.cwd.rstrip("/\\"))[-1].lower()
     return ""
+
+
+def _norm_title(t: str) -> str:
+    return re.sub(r"[\s…，。；,;]+", "", (t or "").lower())
 
 
 def _specific_files(text: str) -> set:
@@ -69,6 +75,7 @@ def _features(conv: Conversation) -> _Features:
         conv_id=conv.id, cwd=conv.cwd or "",
         paths={conv.cwd} if conv.cwd else set(),
         files=_specific_files(text), project=_project_name(conv),
+        topic=conv.topic or "", title_key=_norm_title(conv.title),
         keywords=keywords)
 
 
@@ -81,6 +88,21 @@ def _strong_link(a: _Features, b: _Features) -> tuple[float, str]:
     shared = a.files & b.files
     if shared:
         return 0.55, "file:" + sorted(shared)[0]
+    return 0.0, ""
+
+
+def _link(a: _Features, b: _Features) -> tuple[float, str]:
+    """All merge evidence. A shared file or an identical explicit topic proves
+    the same goal; same cwd only counts when the titles also match, so one
+    folder holding unrelated tasks is not merged."""
+    strong, reason = _strong_link(a, b)
+    if strong:
+        return strong, reason
+    if a.topic and len(a.topic) >= 6 and a.topic == b.topic:
+        return 0.6, "topic:" + a.topic
+    if (a.cwd and a.cwd == b.cwd and a.title_key
+            and a.title_key == b.title_key):
+        return 0.5, "same-cwd-title"
     return 0.0, ""
 
 
@@ -99,8 +121,8 @@ def _union(features: list[_Features]) -> list[list[int]]:
 
     for i in range(len(features)):
         for j in range(i + 1, len(features)):
-            strong, _ = _strong_link(features[i], features[j])
-            if strong < 0.5:
+            strength, _ = _link(features[i], features[j])
+            if strength < 0.5:
                 continue  # keyword overlap alone never merges distinct goals
             ri, rj = find(i), find(j)
             if ri != rj:
@@ -152,10 +174,12 @@ def aggregate(conversations: list[Conversation]) -> list[GoalThread]:
             [ev for c in convs for ev in _timeline(c)], key=lambda e: e.date)
         artifacts = sorted({f for c in convs for f in _features(c).files})
         confidence = _confidence(features, cluster)
-        title = _pick_title(convs)
+        topic = _pick_topic(convs)
+        title = topic or _pick_title(convs)
         blockers = [c.insight.blocker[0].text for c in convs if c.insight.blocker]
         thread = GoalThread(
-            id=stable_id("goal", title), title=title, timeline=timeline,
+            id=stable_id("goal", title), title=title, topic=topic,
+            timeline=timeline,
             conversation_ids=[c.id for c in convs], artifacts=artifacts,
             status=_combined_status(convs),
             repeated_blocker=blockers[-1] if blockers else "",
@@ -165,8 +189,9 @@ def aggregate(conversations: list[Conversation]) -> list[GoalThread]:
         if len(convs) == 1:
             thread.merge_notes.append("单会话目标，未发现跨工具接力证据")
         else:
+            reasons = _merge_reasons(features, cluster)
             thread.merge_notes.append(
-                f"由 {len(convs)} 个会话基于共享具体交付文件合并")
+                f"由 {len(convs)} 个会话合并（{SEP.join(reasons)}）")
         threads.append(thread)
     return sorted(threads, key=lambda t: t.timeline[-1].date if t.timeline else "",
                   reverse=True)
@@ -179,13 +204,29 @@ def _confidence(features, cluster) -> float:
     for i in range(len(cluster)):
         for j in range(i + 1, len(cluster)):
             a, b = features[cluster[i]], features[cluster[j]]
-            strong, _ = _strong_link(a, b)
+            strength, _ = _link(a, b)
             weak = _weak_overlap(a, b)
             bonus = min(0.2, 0.05 * len(weak))
-            if a.cwd and a.cwd == b.cwd:
-                bonus += 0.1  # same folder supports but never proves a merge
-            scores.append(strong + bonus)
+            scores.append(strength + bonus)
     return max(scores) if scores else 0.5
+
+
+def _merge_reasons(features, cluster) -> list[str]:
+    labels = {
+        "file": "共享交付文件",
+        "topic": "相同课题名",
+        "same-cwd-title": "同目录同标题",
+    }
+    found: list[str] = []
+    for i in range(len(cluster)):
+        for j in range(i + 1, len(cluster)):
+            _, reason = _link(features[cluster[i]], features[cluster[j]])
+            if not reason:
+                continue
+            key = reason.split(":", 1)[0]
+            if key in labels and labels[key] not in found:
+                found.append(labels[key])
+    return found or ["证据关联"]
 
 
 def _meaningful(title: str) -> bool:
@@ -198,6 +239,11 @@ def _pick_title(convs: list[Conversation]) -> str:
     if not titled:
         return "未命名目标"
     return sorted(titled, key=lambda c: len(c.title))[0].title
+
+
+def _pick_topic(convs: list[Conversation]) -> str:
+    topics = [c.topic for c in convs if c.topic]
+    return sorted(topics, key=len, reverse=True)[0] if topics else ""
 
 
 def _facts(convs: list[Conversation]) -> list[str]:
