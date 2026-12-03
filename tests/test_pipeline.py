@@ -197,6 +197,18 @@ class PipelineTests(unittest.TestCase):
              "text": "我是AI助手，当前模型标识是 vendor/model-name，仅供参考"}]}},
         ])
 
+        # --- Scenario J: a cluster of numbered piecework gigs (one-off) ---
+        for i in range(4):
+            gig_dir = self.home / ".claude" / "projects" / f"gig{i}"
+            title = f"2234{i}-高经济价值题目精选任务0{i}"
+            _write(gig_dir / "g.jsonl", [
+                {"type": "user", "timestamp": f"2026-11-1{i}T09:00:00+00:00",
+                 "message": {"content": title}},
+                {"type": "assistant", "timestamp": f"2026-11-1{i}T09:05:00+00:00",
+                 "message": {"content": [{"type": "text",
+                 "text": "已完成该模型回复评分并提交，下面是评分结果与理由"}]}},
+            ])
+
     def test_end_to_end(self):
         result = agent_pulse.run_pipeline({})
         convs = result["conversations"]
@@ -240,6 +252,16 @@ class PipelineTests(unittest.TestCase):
         # The identity thread yields no recommendation even with a cwd.
         flat = " ".join(r.action for r in result["recommendations"])
         self.assertNotIn("你是什么大模型", flat)
+
+    def test_gig_cluster_excluded(self):
+        result = agent_pulse.run_pipeline({})
+        gigs = [c for c in result["conversations"]
+                if "高经济价值题目精选" in (c.title or "")]
+        self.assertEqual(len(gigs), 4)
+        self.assertTrue(all(c.work_kind == "gig" for c in gigs))
+        flat = " ".join(r.action for r in result["recommendations"])
+        self.assertNotIn("高经济价值", flat)
+        self.assertIn("一次性交付", result["markdown"])
 
     def test_profile_workload_threshold(self):
         from models import Conversation, Message, UserProfile
@@ -293,6 +315,80 @@ class PipelineTests(unittest.TestCase):
         result = agent_pulse.run_pipeline({})
         self.assertTrue(
             any("文档_甲" in (c.title or "") for c in result["conversations"]))
+
+
+def _conv(cid, title, texts, outputs=None, query_only=False,
+          meta_identity=False):
+    from models import Conversation, Evidence, Insight, Message
+    msgs = [Message(id=f"{cid}-m{i}", source="test", conversation_id=cid,
+                    role="user" if i % 2 == 0 else "assistant", text=text,
+                    ts="2026-11-01T09:00:00+00:00")
+            for i, text in enumerate(texts)]
+    insight = Insight(outputs=[Evidence(text=o) for o in (outputs or [])])
+    return Conversation(
+        id=cid, source="test", cwd=None,
+        started_at="2026-11-01T09:00:00+00:00",
+        last_active="2026-11-01T09:10:00+00:00", title=title,
+        messages=msgs, insight=insight,
+        query_only=query_only, meta_identity=meta_identity)
+
+
+class ClassifyTests(unittest.TestCase):
+    def test_numbered_gig_hard_rule(self):
+        from classify import classify_all
+        from models import WORK_GIG
+        convs = [_conv(f"g{i}", f"1234{i}-高经济价值题目精选任务0{i}",
+                       [f"1234{i}-高经济价值题目精选任务0{i}", "已完成评分并提交"])
+                 for i in range(5)]
+        classify_all(convs)
+        self.assertTrue(all(c.work_kind == WORK_GIG for c in convs))
+        self.assertTrue(any("计件特征" in s for s in convs[0].gig_signals))
+
+    def test_personal_business_not_gig(self):
+        # Contract/legal and job-search language must not be mistaken for gigs.
+        from classify import classify_all
+        from models import WORK_DURABLE
+        contract = _conv("b1", "三方合作协议法务审核",
+                         ["三方合作协议合同审核要点", "已给出审核意见与修改清单"],
+                         outputs=["合作协议修改清单.docx"])
+        resume = _conv("b2", "双非机械硕求职简历优化",
+                       ["双非机械硕求职简历怎么写", "已完成简历优化"],
+                         outputs=["个人简历_终版.docx"])
+        classify_all([contract, resume])
+        self.assertNotEqual(contract.work_kind, "gig")
+        self.assertEqual(resume.work_kind, WORK_DURABLE)
+
+    def test_reused_file_is_durable(self):
+        # The same distinctive file advanced in two conversations is durable.
+        from classify import classify_all
+        from models import WORK_DURABLE
+        c1 = _conv("d1", "农机论文初稿",
+                   ["撰写 my_thesis_draft.docx 初稿", "已完成初稿章节"],
+                   outputs=["my_thesis_draft.docx"])
+        c2 = _conv("d2", "农机论文修改",
+                   ["继续修改 my_thesis_draft.docx", "已完成返修"],
+                   outputs=["my_thesis_draft.docx"])
+        classify_all([c1, c2])
+        self.assertEqual(c1.work_kind, WORK_DURABLE)
+        self.assertEqual(c2.work_kind, WORK_DURABLE)
+        self.assertTrue(any("复用资产" in s for s in c1.durable_signals))
+
+    def test_closed_question_is_gig(self):
+        from classify import classify_all
+        from models import WORK_GIG
+        qa = _conv("q1", "临时查询", ["合肥天气", "多云"], query_only=True)
+        ident = _conv("q2", "身份问题", ["你是什么模型", "AI助手"],
+                      meta_identity=True)
+        classify_all([qa, ident])
+        self.assertEqual(qa.work_kind, WORK_GIG)
+        self.assertEqual(ident.work_kind, WORK_GIG)
+
+    def test_unknown_when_no_evidence(self):
+        from classify import classify_all
+        from models import WORK_UNKNOWN
+        plain = _conv("u1", "随便聊聊", ["这段内容没有任何特征", "也没有产出"])
+        classify_all([plain])
+        self.assertEqual(plain.work_kind, WORK_UNKNOWN)
 
 
 if __name__ == "__main__":
