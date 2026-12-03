@@ -86,7 +86,9 @@ class Conversation:
     status: str = "unknown"   # active | delivered | cancelled | stalled | unknown
     insight: Insight = field(default_factory=Insight)
     notes: list[str] = field(default_factory=list)
-    one_shot: bool = False    # single-turn, no tool/output: likely a one-off Q&A
+    one_shot: bool = False    # stale single-turn query, down-weighted
+    query_only: bool = False  # closed Q&A with nothing left to advance
+    meta_identity: bool = False  # question about the AI itself, not a life goal
     stale_days: int = 0       # days between last activity and the run date
     weight: float = 1.0       # importance multiplier; one-shots and stale chats decay
 
@@ -147,6 +149,21 @@ class Correction:
     target: str
     note: str = ""
     ts: str = ""
+
+
+@dataclass
+class UserProfile:
+    """Who the person is — only dimensions that change the coaching logic.
+
+    No private data is hard-coded. A local profile.json (never pushed) can
+    override the defaults, and ``parallel_workload`` tunes how aggressively a
+    stale single turn is treated as a one-off query rather than a real goal.
+    """
+    roles: list[str] = field(default_factory=list)
+    parallel_workload: str = "medium"        # low | medium | high
+    one_shot_stale_days: int = 30
+    one_shot_weight: float = 0.3
+    notes: str = ""
 
 
 def to_jsonable(obj: Any) -> Any:
