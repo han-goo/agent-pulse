@@ -10,6 +10,10 @@
   },
   "lookback_days": 30,
   "stagnation_days": 3,
+  "weighting": {
+    "enabled": true,
+    "quota": {"mainline": 12, "foundation": 3, "secondary": 5}
+  },
   "roots": ["~/projects"],
   "adapters": {
     "stagnation": true,

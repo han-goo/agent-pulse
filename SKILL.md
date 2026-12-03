@@ -9,7 +9,7 @@ description: 反躺平行动教练。扫描本机数字活动证据（停滞时�
 
 ### 1. 直接读取，不询问
 
-直接读取配置中的 `user_profile`（默认 `assets/config.json`，可从 `assets/config.example.json` 复制），并直接运行扫描，**禁止向用户提问或等待补充信息**。档案缺失或字段不全时，从本地证据自动推断：个人文档名、搁置目标、简历/论文/计划、会话标题与目录结构；无法可靠推断的字段留空，不得编造，也不要卡住流程。
+直接读取配置中的 `user_profile`（默认 `assets/config.json`，可从 `assets/config.example.json` 复制），并直接运行扫描，**禁止向用户提问或等待补充信息**。扫描器会自动推断身份与主线（学生/职场，主线领域与显式目标）；档案缺失或字段不全时，从本地证据自动推断：个人文档名、搁置目标、简历/论文/计划、会话标题与目录结构；无法可靠推断的字段留空，不得编造，也不要卡住流程。
 
 ### 2. 扫描证据
 
@@ -23,7 +23,7 @@ python3 scripts/agent_pulse.py scan --json /tmp/agent-pulse.json --md /tmp/agent
 
 ### 3. 生成 20 条建议
 
-先读 JSON 摘要（`tier_counts`、`domain_groups`、`ranked_signals`），需要细节时按信号 `path` 定向打开文件，不要一次性展开全部 transcript。然后严格按 `references/priority-rubric.md` 输出**恰好 20 条**人生/学业建议，每条含级别、领域、标题、事实依据、今天的第一步、验收标准。
+先读 JSON 的主线判断（`mainline`、`mainline_summary`）与摘要（`tier_counts`、`domain_groups`、`ranked_signals`），注意每个信号的紧急度、对齐系数与主线标记；需要细节时按信号 `path` 定向打开文件，不要一次性展开全部 transcript。然后严格按 `references/priority-rubric.md` 输出**恰好 20 条**人生/学业建议，按主线 12 / 地基 3 / 支线 5 配额组织，每条含级别、领域、标题、事实依据、今天的第一步、验收标准。
 
 语气按 rubric 执行：直接指出停滞、不接受继续躺平，但不羞辱、不说教；第一步必须小到 5–30 分钟能启动，让用户靠行动获得正反馈。
 
@@ -35,7 +35,7 @@ python3 scripts/agent_pulse.py scan --json /tmp/agent-pulse.json --md /tmp/agent
 
 ## 参考文档
 
-- `references/priority-rubric.md`：教练立场、评分口径、20 条建议结构、领域配比与补齐规则——生成建议前必读。
+- `references/priority-rubric.md`：教练立场、主线推断、紧急度与对齐权重、20 条建议结构、配额与补齐规则——生成建议前必读。
 - `references/agent-data-locations.md`：跨平台证据来源、解析深度与限制；排查 doctor 输出或添加自定义源时读取。
 
 ## 故障处理
