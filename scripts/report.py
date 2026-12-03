@@ -108,7 +108,7 @@ def _coverage_table(coverage) -> list[str]:
         lines.append(
             f"| {src.product} | {src.status} | {src.conversation_count} | "
             f"{(src.first_date or '—')[:10]} | {(src.last_date or '—')[:10]} | "
-            f"src.gaps or '—' |")
+            f"{src.gaps or '—'} |")
     return lines
 
 
