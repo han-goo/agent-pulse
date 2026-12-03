@@ -71,6 +71,9 @@ STRONG_ENT = ('技能', 'skill', '网页', '小程序', '代码库', '书稿', '
 WEAK_ENT = ('系统', '平台', '产品', '模型', '工具')
 PROJECT_MARK = ('水肥', '宿州', '作物生长', '砂姜黑土', '自研')
 TOOLCHAIN = ('中转站', '网关', 'openclaw', '配置', 'config')
+ACADEMIC = ('论文', '期刊', '开题', '学报', '参考文献', '小论文', 'sci')
+PROJECT_CWD = ('草稿', '记账', '日常问答')
+SELF_MARK = ('我的', '我们', '本课题组', '我课题组', '本校', '本人')
 
 NUM_RE = re.compile(r'\d+')
 PUNCT_RE = re.compile(r'[#_\-\s]+')
@@ -156,9 +159,20 @@ def _durable(conv, reuse, id_map):
     build = [w for w in BUILD_WORDS if w in title]
     strong = [w for w in STRONG_ENT if w in low]
     weak = [w for w in WEAK_ENT if w in low]
-    ent = strong + (weak if any(w in title for w in PROJECT_MARK) else [])
-    if build and ent and has_out:
-        out.append(f'个人项目建设：{SEP.join(ent[:2])}（{SEP.join(build[:2])}）')
+    acad = [w for w in ACADEMIC if w in low or w in (conv.cwd or '').lower()]
+    project = any(w in title for w in PROJECT_MARK)
+    safe_cwd = any(w in (conv.cwd or '').lower() for w in PROJECT_CWD)
+    self_hit = [w for w in SELF_MARK if w in text]
+    if strong and (safe_cwd or self_hit or (build and has_out)):
+        out.append('个人可复用资产：' + SEP.join(strong[:2]))
+    if acad and (safe_cwd or self_hit):
+        out.append('学术成果推进：' + SEP.join(acad[:2]))
+    weak_ent = weak if project else []
+    if build and weak_ent and has_out:
+        out.append(f'个人项目建设：{SEP.join(weak_ent[:2])}（{SEP.join(build[:2])}）')
+    if project and self_hit and has_out and not strong:
+        marks = [w for w in PROJECT_MARK if w in title]
+        out.append('自研项目推进：' + SEP.join(marks[:2]))
     tc = [w for w in TOOLCHAIN if w in low]
     if tc and has_out:
         out.append('个人工具链配置：' + SEP.join(tc[:2]))
