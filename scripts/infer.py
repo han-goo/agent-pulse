@@ -49,7 +49,7 @@ def _assess(thread: GoalThread, by_id: dict) -> Assessment:
         signals.append(f"跨 {len(sources)} 个 Agent 接力：{', '.join(sorted(sources))}")
     if len(dates) >= 2:
         score += 15
-        signals.append(f"在 {len(dates) 个不同日期主动捡起")
+        signals.append(f"在 {len(dates)} 个不同日期主动捡起")
     if thread.repeated_blocker or any(c.insight.blocker for c in convs):
         score += 18
         signals.append("存在尚未跨过的卡点")
