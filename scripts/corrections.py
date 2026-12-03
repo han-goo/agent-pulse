@@ -11,9 +11,10 @@ import json
 from pathlib import Path
 
 from core import now_iso, stable_id
-from models import Correction, GoalThread
+from models import WORK_DURABLE, WORK_GIG, Correction, GoalThread
 
-VALID_TYPES = ("completed", "unrelated", "not_important", "custom")
+VALID_TYPES = ("completed", "unrelated", "not_important", "custom",
+               "mark_gig", "mark_durable")
 
 
 def default_path() -> Path:
@@ -72,4 +73,10 @@ def apply_to_threads(threads: list[GoalThread],
                 thread.facts.append("用户更正：此目标当前不重要")
             elif correction.type == "unrelated":
                 thread.merge_notes.append("用户更正：相关会话可能不应合并")
+            elif correction.type == "mark_gig":
+                thread.work_kind = WORK_GIG
+                thread.facts.append("用户更正：判定为一次性计件/问答，移出主清单")
+            elif correction.type == "mark_durable":
+                thread.work_kind = WORK_DURABLE
+                thread.facts.append("用户更正：判定为持续可复用目标，纳入主清单")
     return threads
