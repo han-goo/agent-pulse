@@ -1,2 +1,0 @@
-    reuse = _build_reuse(conversations)
-    id_map = {c.id: c for c in conversations}
