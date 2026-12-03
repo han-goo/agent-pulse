@@ -210,7 +210,7 @@ def _facts(convs: list[Conversation]) -> list[str]:
     return facts
 
 
-def _inferences(convs: list[str]) -> list[str]:
+def _inferences(convs: list[Conversation]) -> list[str]:
     infs = []
     if len({c.source for c in convs}) > 1:
         infs.append("推断：这是同一目标在多个 Agent 间的接力（基于具体证据，非通用词）")
