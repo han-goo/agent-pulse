@@ -58,7 +58,13 @@ GIG_CWD = (
     '返修', '储备', '福尔摩斯', '领航计划', '回声计划', '试标',
     'skills-excel', 'aau-', '100个跨学科',
 )
-EXEC_MARKERS = ('试标', 'rubrics', '评分细则', '评分表', '标注任务')
+EXEC_MARKERS = ('试标', 'rubrics', '评分细则', '评分表', '标注任务',
+                '评估任务', '评价打分', '按考点', '横评', '评价大模型',
+                '核查各模型', '评估两个模型')
+EVAL_CWD = 'm-m-m-m'
+EVAL_TITLE = ('评测', '评价', '评估', '众测', '横评', '测试', '考点')
+SELF_OWNED = ('我的硕士论文', '我的期刊论文', '我的论文', '我的简历',
+              '我要投简历', '我投简历')
 PROTECT = (
     '求职', '简历', '择业', '合同', '协议', '辞退', '外包', '我家', '我的',
     '论文', '开题', '书稿', '期刊',
@@ -130,8 +136,13 @@ def _gig(conv, registry):
     if _cwd_gig(conv.cwd):
         hit = next(w for w in GIG_CWD if w in (conv.cwd or '').lower())
         out.append('计件工作区目录：' + hit)
+    if EVAL_CWD in (conv.cwd or '').lower():
+        th = [w for w in EVAL_TITLE if w in title]
+        if th:
+            out.append('评测工作区+评测任务：' + SEP.join(th[:2]))
+    self_owned = any(p in title for p in SELF_OWNED)
     e = [w for w in EXEC_MARKERS if w in _text(conv).lower()]
-    if e:
+    if e and not self_owned:
         out.append('评测执行语境：' + SEP.join(e[:3]))
     p = _pattern(title)
     if registry[p] >= 4 and CLUSTER_RE.search(title):
