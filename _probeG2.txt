@@ -1,0 +1,3 @@
+    for conv in conversations:
+        _classify_one(conv, registry, reuse, id_map)
+    return conversations
