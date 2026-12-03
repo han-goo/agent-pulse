@@ -34,6 +34,15 @@ GENERIC_FILES = frozenset({
     "workspace.json", "tsconfig.json", ".gitignore", "database.db",
     "index.js", "index.ts", "main.py", "app.py", "requirements.txt",
     "makefile", "state.vscdb", "tasks-index.sqlite", "workbuddy.db",
+    "app.xml", "core.xml",
+})
+# Only real file extensions count; measurements like 0.4mm / 44.19 never do.
+REAL_EXTENSIONS = frozenset({
+    "py", "js", "ts", "jsx", "tsx", "json", "jsonl", "md", "txt", "docx",
+    "doc", "xlsx", "xls", "csv", "pdf", "yaml", "yml", "toml", "html", "htm",
+    "css", "db", "sqlite", "sql", "zip", "tar", "gz", "xml", "png", "jpg",
+    "jpeg", "gif", "sh", "java", "c", "cpp", "h", "hpp", "ipynb", "go", "rs",
+    "rb", "php", "vue", "ppt", "pptx", "dxf", "step", "stp", "sldprt",
 })
 
 # High-precision piecework patterns (numbered task ids, standard answers,
@@ -69,12 +78,15 @@ def _pattern(title: str) -> str:
 
 
 def _norm_file(raw: str) -> str | None:
-    """Normalise a file mention to a distinctive basename key, else None."""
+    """Normalise a mention to a distinctive real-file basename, else None."""
     fl = raw.lower().replace("\\", "/").lstrip("./")
-    if fl in GENERIC_FILES:
-        return None
     base = fl.split("/")[-1]
-    if len(base) < 5:  # require a distinctive name
+    if base in GENERIC_FILES or len(base) < 5:
+        return None
+    stem, _, ext = base.rpartition(".")
+    if ext not in REAL_EXTENSIONS:
+        return None
+    if not any(ch.isalpha() for ch in stem):  # pure-number stem: a measurement
         return None
     return base
 
