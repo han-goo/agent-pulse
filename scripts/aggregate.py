@@ -4,7 +4,7 @@ Conversations are grouped into goal threads using concrete evidence: shared
 project directories, file names/deliverables and overlapping specific terms.
 Generic words such as "thesis", "project" or "resume" alone never trigger a
 merge, and exact duplicates are counted once. Each thread carries a timeline
-and a confidence score so weak links stay visible rather than being asserted.
+and a confidence score so weak links stay visible rather than asserted.
 """
 from __future__ import annotations
 
@@ -12,7 +12,8 @@ import re
 from dataclasses import dataclass, field
 
 from core import stable_id
-from models import (COVERAGE_INDEX, Conversation, GoalThread, TimelineEvent)
+from models import (COVERAGE_INDEX, WORK_DURABLE, WORK_GIG, WORK_UNKNOWN,
+                    Conversation, GoalThread, TimelineEvent)
 
 FILE_RE = re.compile(r"[A-Za-z0-9_./\\\-]+\.[a-zA-Z0-9]{1,5}")
 WORD_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9_]{2,}|[一-鿿]{2,6}")
@@ -161,7 +162,8 @@ def aggregate(conversations: list[Conversation]) -> list[GoalThread]:
             status=_combined_status(convs),
             repeated_blocker=blockers[-1] if blockers else "",
             confidence=round(confidence, 2),
-            facts=_facts(convs), inferences=_inferences(convs))
+            facts=_facts(convs), inferences=_inferences(convs),
+            work_kind=_rollup_work_kind(convs))
         if len(convs) == 1:
             thread.merge_notes.append("单会话目标，未发现跨工具接力证据")
         else:
@@ -177,7 +179,7 @@ def _confidence(features, cluster) -> float:
         return 0.5
     scores = []
     for i in range(len(cluster)):
-        for j in range(i + 1, len(cluster)):
+        for j in range(i + 1, len(features)):
             a, b = features[cluster[i]], features[cluster[j]]
             strong, _ = _strong_link(a, b)
             weak = _weak_overlap(a, b)
@@ -215,3 +217,19 @@ def _inferences(convs: list[Conversation]) -> list[str]:
     if len({c.source for c in convs}) > 1:
         infs.append("推断：这是同一目标在多个 Agent 间的接力（基于具体证据，非通用词）")
     return infs
+
+
+def _rollup_work_kind(convs: list[Conversation]) -> str:
+    """Roll member conversations up to one thread-level work nature.
+
+    All-gig stays gig; any durable member keeps the thread durable; a mix with
+    no durable falls back to gig; otherwise unknown.
+    """
+    kinds = [c.work_kind for c in convs]
+    if kinds and all(k == WORK_GIG for k in kinds):
+        return WORK_GIG
+    if WORK_DURABLE in kinds:
+        return WORK_DURABLE
+    if WORK_GIG in kinds:
+        return WORK_GIG
+    return WORK_UNKNOWN
