@@ -86,6 +86,7 @@ class Conversation:
     id: str
     source: str
     title: str = ""
+    topic: str = ""        # full real task/topic name recovered from the body
     cwd: str | None = None
     started_at: str | None = None
     last_active: str | None = None
@@ -117,6 +118,7 @@ class GoalThread:
     """One user goal/deliverable stitched together across agents."""
     id: str
     title: str
+    topic: str = ""        # unified full task name across member conversations
     timeline: list[TimelineEvent] = field(default_factory=list)
     conversation_ids: list[str] = field(default_factory=list)
     artifacts: list[str] = field(default_factory=list)
