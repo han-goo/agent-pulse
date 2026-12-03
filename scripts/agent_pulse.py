@@ -83,7 +83,11 @@ def run_scan(config: dict) -> dict:
         git_adapter.config["cwd_hints"] = sorted(cwd_hints)
         snapshots.append(git_adapter.scan())
 
-    return run_priority(snapshots, user_profile=config.get("user_profile"))
+    return run_priority(
+        snapshots,
+        user_profile=config.get("user_profile"),
+        weighting=config.get("weighting"),
+    )
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
@@ -139,7 +143,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     return args.func(args)
