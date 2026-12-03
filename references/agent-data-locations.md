@@ -1,52 +1,39 @@
-# 反躺平证据来源参考（跨平台）
+# Agent 数据来源与存储位置
 
-## 目录
+发现器不依赖硬编码名称，而是把产品规格表与真实文件头、启发式扫描结合。下表的 `home`、`appdata`、`local` 由 `core.data_dirs()` 按操作系统解析：
 
-- 标准目录约定
-- 证据来源与解析深度
-- 自定义数据源
-- 已知限制
+- Windows：`home`=用户目录；`appdata`=`%APPDATA%`；`local`=`%LOCALAPPDATA%`。
+- macOS：`home`=用户目录；`appdata`/`local`=`~/Library/Application Support`；`config`=`~/.config`。
+- Linux：`home`=用户目录；`appdata`/`config`=`$XDG_CONFIG_HOME` 或 `~/.config`；`local`=`$XDG_DATA_HOME` 或 `~/.local/share`。
 
-## 标准目录约定
+## 可读来源
 
-| 平台 | 配置目录 | 应用数据目录 |
-|---|---|---|
-| Windows | `%APPDATA%` | `%LOCALAPPDATA%` |
-| macOS | `~/.config` | `~/Library/Application Support` |
-| Linux | `$XDG_CONFIG_HOME`（默认 `~/.config`） | `$XDG_DATA_HOME`（默认 `~/.local/share`） |
+| 产品 | 典型存储位置 | 格式与读取深度 |
+| --- | --- | --- |
+| Codex CLI | `home/.codex/sessions/**/*.jsonl` | JSONL；过滤 `<environment_context>` 注入，读取真实用户/助手/工具消息 |
+| Claude Code | `home/.claude/projects/**/*.jsonl` | JSONL；区分文本、工具调用/结果与子 Agent 上下文 |
+| Cherry Studio | `appdata/CherryStudio/cherrystudio.sqlite` | SQLite；topic 关联 message，解析 `data.parts`，错误 part 单独标记 |
+| WorkBuddy | `home/.workbuddy/workbuddy.db`、`home/.workbuddy/traces/**` | SQLite 元数据 + 追踪 span 助手输出；部分覆盖，完整正文需导出 |
+| ZCode | `home/.zcode/v2/tasks-index.sqlite`、`home/.zcode/cli/rollout/**` | SQLite；任务标题、状态、项目根与 prompt |
+| Cline / Roo Code | `home/Documents/<Vendor>/tasks/**` | task.md 与 ui_messages.json |
+| Gemini CLI | `home/.gemini/**/*.json`、`.jsonl` | 防御式 JSON/JSONL 解析 |
+| 编辑器（VS Code/Cursor/Windsurf） | `appdata/<Editor>/User/workspaceStorage/**` | 仅工作区索引，标记为 index-only，不计正文覆盖 |
 
-## 证据来源与解析深度
+## 加密来源（导出后读取）
 
-| 来源 | 主要路径 | 解析深度 | 提供的证据 |
-|---|---|---|---|
-| 停滞检测 | 桌面、文档及各 agent 目录 | **深** | 最近推进性活动距今天数，超过阈值生成 stagnation 信号 |
-| 个人文档 | 桌面、文档、下载目录 | **中** | 简历、计划、申请、证书、论文、目标、笔记类文件；文件名日期识别逾期/临近截止 |
-| Claude Code | `~/.claude/projects/**/*.jsonl` | **深** | 搁置目标、未完成待办、历史 token 活动 |
-| Codex CLI | `~/.codex/sessions/**/*.jsonl` | **深** | 搁置目标、历史活动 |
-| Gemini CLI | `~/.gemini/**/*.json(.jsonl)` | **中** | 版本间结构有变化，容错提取角色与时间 |
-| Cursor / Windsurf / VS Code | `…/<Editor>/User/workspaceStorage` | **中** | 工作区清单、项目路径、最近活跃；vscdb 仅读取键名摘要 |
-| Cline / Roo Code | `~/Documents/<Vendor>/tasks/` | **中** | 任务标题、末尾错误/取消标记 |
-| Aider | `~/.aider/` | **浅** | 输入历史与最近一条 |
-| Continue | `~/.continue/sessions/*.json` | **中** | 会话角色与创建时间 |
-| Crush | `~/.config/crush/` 等 | **浅** | 历史文件级活动 |
-| OpenCode | `~/.local/share/opencode/` 等 | **浅** | 存储文件清单 |
-| Git | 配置 roots + 会话 cwd 动态发现 | **深** | 搁置项目的未收尾改动、未推送成果、stash |
+| 产品 | 典型存储位置 | 特征 |
+| --- | --- | --- |
+| TRAE（含 CN/SOLO） | `appdata/Trae CN/ModularData/ai-agent/database.db` 等 | 文件头非 SQLite，本地加密 |
+| 豆包桌面版 | `local/Doubao/User Data/**` | 消息库 SQLCipher，IndexedDB 为浏览器二进制封装 |
 
-## 自定义数据源
+读取方式见 `import-guide.md`。
 
-没有专用适配器的工具在配置 `extra_sources` 中声明，通用适配器按 glob 列出文件并附带修改时间，宿主 agent 可自行打开解读：
+## 启发式与自定义路径
 
-```json
-{
-  "name": "my-internal-agent",
-  "paths": ["~/.my-agent"],
-  "glob": "**/*.jsonl"
-}
-```
+除规格表外，发现器会扫描 `home`、`appdata`、`local` 下未登记但含 JSONL/SQLite 的目录，作为通用来源读取；配置中的 `extra_sources` 可显式加入自定义安装路径。已知产品的父目录不会被重复发现。
 
-## 已知限制
+## 只读保证
 
-- 所有读取均为**只读**，不连接网络、不调用平台 API。
-- 浏览器历史、游戏时长、手机使用时间通常有独立加密存储或位于其他设备，本地扫描无法可靠获取；不能仅凭电脑数据断言用户的全部时间去向，结论需结合用户自述。
-- 编辑器深度状态封存在 SQLite/LevelDB 中，版本间结构不稳定，刻意只做工作区级提取。
-- 时间戳缺失时按文件 mtime 兜底；存储格式变化时适配器降级为文件级信号，不会导致整体扫描失败。
+- SQLite 一律以 `?mode=ro` 打开，文件仅读取，不修改原始数据。
+- 单个文件损坏在来源内隔离并记录，不影响其余会话。
+- 全程不联网；真实数据只留在本机，公开仓库使用合成样本。
