@@ -1,0 +1,151 @@
+"""Work-nature classification: separate one-off gigs from compounding work.
+
+This stage runs after every source has been read and understood, so it can use
+global context that per-conversation understanding cannot see:
+
+* a registry of structurally identical (templated, numbered) conversations;
+* a reuse graph built from concrete files/assets mentioned across conversations;
+* working-directory names and in-text evaluation-execution markers;
+* explicit owned-product and asset-building language.
+
+Two effort patterns are distinguished:
+
+* ``gig``      one effort -> one deliverable, closed and not returned to. This
+               includes AI scoring/annotation piecework and closed one-off Q&A.
+* ``durable``  one effort -> repeated deliverables or compounding growth: a
+               tool, Skill, codebase, template, thesis or product that is reused
+               and iterated across separate conversations and days.
+
+Classification is conservative. Gig uses high-precision rules (verified on real
+data with zero personal-business false positives); durable needs positive
+evidence; bare words such as "tool/framework/product" never decide on their own
+because question-bank text is full of them. Anything short of either stays
+``unknown`` rather than being forced. Every decision records auditable signals.
+"""
+from __future__ import annotations
+
+import re
+from collections import Counter, defaultdict
+
+from models import (WORK_DURABLE, WORK_GIG, WORK_UNKNOWN, Conversation)
+
+# --- File mention detection -------------------------------------------------
+FILE_RE = re.compile(r"[A-Za-z0-9_./\\\-]+\.[a-zA-Z0-9]{1,5}")
+GENERIC_FILES = frozenset({
+    "config.json", "package.json", "package-lock.json", "readme.md",
+    "workspace.json", "tsconfig.json", ".gitignore", "database.db",
+    "index.js", "index.ts", "main.py", "app.py", "requirements.txt",
+    "makefile", "state.vscdb", "tasks-index.sqlite", "workbuddy.db",
+    "app.xml", "core.xml", "common.py", "core.py", "config.toml",
+    "config.yaml", "results.json", "node.js", "next.js", "prompt.md",
+    "index.html", "rubrics.json", "render.py", "codex.py",
+    # Generic technical attachments shared by unrelated question/answer sessions.
+    "robots.txt", "auth.json", "sha256sums.txt", "gitlab-ci.yml",
+    "p5.js", "u.s.c", "v_audit.md",
+})
+# Only real file extensions count; measurements like 0.4mm / 44.19 never do.
+REAL_EXTENSIONS = frozenset({
+    "py", "js", "ts", "jsx", "tsx", "json", "jsonl", "md", "txt", "docx",
+    "doc", "xlsx", "xls", "csv", "pdf", "yaml", "yml", "toml", "html", "htm",
+    "css", "db", "sqlite", "sql", "zip", "tar", "gz", "xml", "png", "jpg",
+    "jpeg", "gif", "sh", "java", "c", "cpp", "h", "hpp", "ipynb", "go", "rs",
+    "rb", "php", "vue", "ppt", "pptx", "dxf", "step", "stp", "sldprt",
+})
+_HEX_NAME_RE = re.compile(r"^[0-9a-f]{12,}$")
+# Core stems that mark generic pipeline/utility files, not owned assets.
+GENERIC_STEMS = frozenset({
+    "verify", "gen", "common", "core", "config", "findings", "baseline",
+    "result", "results", "search", "add", "headers", "openclaw", "decision",
+    "table", "assumption", "register", "render", "harness", "grounding",
+    "loads", "power", "sources", "segments", "matrix", "index", "prompt",
+    "rubrics", "build", "utils", "helper", "tplv", "thumbnail", "image",
+    "screenshot", "clipboard", "canonical", "review",
+})
+_LEAD_NUM_RE = re.compile(r"^\d+[_\-]")
+
+# --- Gig signals ------------------------------------------------------------
+# Numbered task id, standard answer, model-scoring action, spreadsheet drill.
+GIG_PATTERNS = [
+    re.compile(r"^\d{3,}[-_]"),
+    re.compile(r"标准答案|标答|码道|期返修|期-返修"),
+    re.compile(r"(评分|评审|评估|质检|打分).{0,6}(模型|表现|回复|任务)"),
+    re.compile(r"^(用XLOOKUP|用嵌套IF|用SORT|用VLOOKUP|用INDEX)"),
+]
+# Question-bank / item-authoring wording in the title.
+QUESTION_WORDS = (
+    "出题", "题库", "测试题", "决策题", "决策类", "决策分析", "题目精选",
+    "开放推荐", "高经济", "taxonomy", "评分点", "评估规范", "多维度评估",
+    "题目",
+)
+# Working-directory fragments that name a piecework workspace.
+GIG_CWD_WORDS = (
+    "质检", "高经济", "汽车专项", "长程任务", "任务推进", "第一批",
+    "返修", "储备", "福尔摩斯", "领航计划", "回声计划", "试标",
+    "skills-excel", "aau-", "100个跨学科",
+)
+# In-text markers that an evaluation/annotation run is being executed.
+EXEC_MARKERS = ("试标", "rubrics", "评分细则", "评分表", "标注任务")
+# Personal-business wording that suppresses the numbered-id and question rules.
+PERSONAL_PROTECT_WORDS = (
+    "求职", "简历", "择业", "合同", "协议", "辞退", "外包", "我家", "我的",
+    "论文", "开题", "书稿", "期刊",
+)
+
+# --- Durable signals --------------------------------------------------------
+# Owned products that keep durable status even under a numbered folder.
+OWNED_PRODUCT_WORDS = ("词光",)
+# A build action on an owned entity in the title, backed by real output.
+BUILD_ACTION_WORDS = (
+    "设计", "开发", "搭建", "规划", "迭代", "封装", "构建", "自研", "梳理",
+    "优化",
+)
+# Strong, specific entities that alone signal an owned build.
+STRONG_ENTITY_WORDS = (
+    "技能", "skill", "网页", "小程序", "代码库", "书稿", "exe", "简历",
+)
+# Broad entities that also appear in question text; they need a project marker.
+WEAK_ENTITY_WORDS = ("系统", "平台", "产品", "模型", "工具")
+# Markers that tie a weak entity to a real, ongoing personal project.
+PROJECT_PROTECT_WORDS = (
+    "水肥", "宿州", "作物生长", "砂姜黑土", "自研",
+)
+# Personal AI toolchain/gateway configuration.
+TOOLCHAIN_WORDS = ("中转站", "网关", "openclaw", "配置", "config")
+
+# A numbered/templated title reduced to a structural pattern.
+_NUMBER_RE = re.compile(r"\d+")
+_PUNCT_RE = re.compile(r"[#\-_\s]+")
+# A member of a large templated cluster that also carries task/question markers.
+_CLUSTER_MARKER = re.compile(r"\d|任务|题|模型|评分|质检")
+
+
+def _pattern(title: str) -> str:
+    t = _NUMBER_RE.sub("#", title or "")
+    return _PUNCT_RE.sub("-", t).strip("-")
+
+
+def _norm_file(raw: str) -> str | None:
+    """Normalise a mention to a distinctive real-file basename, else None."""
+    fl = raw.lower().replace("\\", "/").lstrip("./")
+    base = fl.split("/")[-1]
+    if base in GENERIC_FILES or len(base) < 5:
+        return None
+    stem, _, ext = base.rpartition(".")
+    if ext not in REAL_EXTENSIONS:
+        return None
+    if not any(ch.isalpha() for ch in stem):  # pure-number stem: a measurement
+        return None
+    if stem.startswith("_"):                  # batch attachment / temp file
+        return None
+    if "clipboard" in stem or _HEX_NAME_RE.match(stem):
+        return None
+    if "reviewer" in stem:                    # generic peer-review attachment
+        return None
+    # Reduce to core stems (drop a leading number and version suffix) and reject
+    # generic pipeline/utility names such as verify.py / gen_extra.py / 00_table.
+    core = _LEAD_NUM_RE.sub("", stem)
+    core = re.sub(r"\d+", "", core)          # gen3 -> gen, v3 -> v
+    core = core.strip("_-.")
+    stems = {s for s in re.split(r"[_\-]", core) if s}
+    if not stems:                             # pure version/number, e.g. v3
+        return None
