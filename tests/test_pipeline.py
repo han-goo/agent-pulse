@@ -51,7 +51,7 @@ class PipelineTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name)
         self._saved = {k: os.environ.get(k) for k in
-t                       ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+                       ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
                         "XDG_CONFIG_HOME", "XDG_DATA_HOME")}
         # Point every platform's home and data-directory variables at the
         # temp tree so fixtures never touch the real user profile on Windows.
