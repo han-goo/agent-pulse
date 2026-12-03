@@ -390,6 +390,22 @@ class ClassifyTests(unittest.TestCase):
         classify_all([plain])
         self.assertEqual(plain.work_kind, WORK_UNKNOWN)
 
+    def test_measurement_not_reuse(self):
+        # Measurements (0.4mm / 44.19) shared across piecework chats are not
+        # reusable assets; the gigs must stay gigs.
+        from classify import classify_all
+        from models import WORK_GIG
+        c1 = _conv("m1", "高经济117-4",
+                   ["高经济117-4，测量 0.4mm 间隙，续航 44.19", "已完成评分"],
+                   outputs=["评分结果"])
+        c2 = _conv("m2", "高经济117-5",
+                   ["高经济117-5，同样 0.4mm 间隙，续航 44.19", "已完成评分"],
+                   outputs=["评分结果"])
+        classify_all([c1, c2])
+        self.assertEqual(c1.work_kind, WORK_GIG)
+        self.assertEqual(c2.work_kind, WORK_GIG)
+        self.assertFalse(any("复用资产" in s for s in c1.durable_signals))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
