@@ -1,2 +1,0 @@
-line one with "quote"
-line two with backslash \d and dot \.
