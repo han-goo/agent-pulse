@@ -59,7 +59,7 @@ def _recommendation(assessment: Assessment, convs: list[Conversation]
     elif assessment.stage == "near_delivery":
         action = f"完成「{thread.title}」的最后验证并交付现有成果"
         rationale = f"重要性 {assessment.importance}；已有产出，低成本收尾的回报高于重新开工"
-        first_step = "用 5–30 分钟跑一次验证或检查清单，列出交付前剩余项"
+        first_step = "跑一次验证或检查清单，列出交付前剩余项"
         done_when = "验证通过且成果处于可交付/可提交状态"
     else:
         action = f"为「{thread.title}」定义一个本周可完成的最小交付物并启动"
