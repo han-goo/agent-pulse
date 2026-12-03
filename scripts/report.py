@@ -97,7 +97,7 @@ def _actions(recommendations) -> list[str]:
             lines.append(f"{rec.rank}. {rec.action}{tag} —— {rec.first_step}")
     if len(recommendations) < 20:
         lines.append(f"\n_本次证据能支撑 {len(recommendations)} 条，"
-                     "未为凑满 20 条降低个性化标准。")
+                     "未为凑满 20 条降低个性化标准。_")
     return lines
 
 
