@@ -1,0 +1,5 @@
+        conv.gig_signals, conv.durable_signals = gig, durable
+
+
+def classify_all(conversations: list[Conversation]) -> list[Conversation]:
+    registry = _build_registry(conversations)
