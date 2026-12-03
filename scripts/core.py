@@ -119,3 +119,54 @@ def compact(text: Any, limit: int = 160) -> str:
 def stable_id(*parts: Any) -> str:
     raw = "|".join(str(p) for p in parts).encode("utf-8")
     return hashlib.sha1(raw).hexdigest()[:12]
+
+
+# Dependency, cache and binary directories that never hold agent conversations.
+DEFAULT_SKIP_DIRS = frozenset({
+    "node_modules", ".git", ".hg", ".svn", "__pycache__",
+    "cache", "code cache", "gpucache", "shadercache",
+    "dawncache", "dawngraphitecache", "grshacache",
+    "service worker", "blob_storage", "indexeddb",
+    "local storage", "session storage", "cookies",
+    "extensions", "logs", "temp", "tmp", "bin", "obj",
+})
+
+
+def walk_files_bounded(root: Path, suffixes: tuple[str, ...],
+                       max_depth: int = 4, max_entries: int = 20000,
+                       skip_dirs: frozenset = DEFAULT_SKIP_DIRS
+                       ) -> Iterable[Path]:
+    """Yield files under ``root`` with bounded depth and entry count.
+
+    Cache/dependency directories are skipped and traversal stops after
+    ``max_entries`` entries, so a single huge tree can never hang a scan.
+    """
+    root = Path(root)
+    base_depth = len(root.parts)
+    seen_entries = 0
+    stack: list[Path] = [root]
+    while stack:
+        current = stack.pop()
+        try:
+            entries = list(os.scandir(current))
+        except OSError:
+            continue
+        for entry in entries:
+            seen_entries += 1
+            if seen_entries > max_entries:
+                return
+            try:
+                is_dir = entry.is_dir(follow_symlinks=False)
+                is_file = entry.is_file(follow_symlinks=False)
+            except OSError:
+                continue
+            child = Path(entry.path)
+            if is_file:
+                if entry.name.lower().endswith(suffixes):
+                    yield child
+            elif is_dir:
+                if entry.name.lower() in skip_dirs:
+                    continue
+                depth = len(child.parts) - base_depth
+                if depth < max_depth:
+                    stack.append(child)
