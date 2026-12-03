@@ -1,0 +1,9 @@
+        # Piecework context wins: files shared inside a piecework pipeline are
+        # not reusable assets, so reuse never overrides a real gig signal.
+        conv.work_kind = WORK_GIG
+        conv.gig_signals, conv.durable_signals = gig, durable
+    elif durable:
+        conv.work_kind = WORK_DURABLE
+        conv.gig_signals, conv.durable_signals = gig, durable
+    else:
+        conv.work_kind = WORK_UNKNOWN
