@@ -1,46 +1,23 @@
 {
-  "user_profile": {
-    "identity": "学生",
-    "stage": "大二",
-    "field": "计算机",
-    "goals": ["本学期通过六级", "暑假拿到实习", "掌握一门后端技能"],
-    "daily_capacity_hours": 3,
-    "interests": ["开源", "写作"],
-    "current_blocker": "提不起劲，每天刷手机到很晚"
-  },
-  "lookback_days": 30,
-  "stagnation_days": 3,
-  "weighting": {
-    "enabled": true,
-    "quota": {"mainline": 12, "foundation": 3, "secondary": 5}
-  },
-  "roots": ["~/projects"],
-  "adapters": {
-    "stagnation": true,
-    "personal_docs": true,
-    "claude_code": true,
+  "sources": {
     "codex": true,
+    "claude-code": true,
+    "cherrystudio": true,
+    "workbuddy": true,
+    "zcode": true,
+    "cline": true,
     "gemini": true,
+    "vscode": true,
     "cursor": true,
     "windsurf": true,
-    "vscode": true,
-    "cline": true,
-    "roo_code": true,
-    "aider": true,
-    "continue": true,
-    "crush": true,
-    "opencode": true,
-    "git": true
-  },
-  "git": {
-    "enabled": true,
-    "max_depth": 3
+    "trae-cn": true,
+    "doubao-desktop": true
   },
   "extra_sources": [
     {
       "name": "my-internal-agent",
-      "paths": ["~/.my-agent"],
-      "glob": "**/*.jsonl"
+      "paths": ["~/.my-agent", "~/custom-agent-data"]
     }
-  ]
+  ],
+  "corrections_path": ""
 }
