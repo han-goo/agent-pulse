@@ -6,6 +6,7 @@ Pipeline: discover -> read sources -> normalize -> understand -> aggregate
 
 Subcommands:
     scan     run the full pipeline and write a report / JSON snapshot
+    brief    export full evidence briefs for agent semantic assessment
     doctor   list what was discovered and how each source can be read
     import   read an official export from an encrypted product
     correct  save a user correction (completed | unrelated | not_important)
@@ -26,6 +27,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 import corrections as corrections_mod  # noqa: E402
 import classify as classify_mod  # noqa: E402
+import briefing as briefing_mod  # noqa: E402
 import discovery as discovery_mod  # noqa: E402
 import importer  # noqa: E402
 import normalize as normalize_mod  # noqa: E402
@@ -153,6 +155,23 @@ def _write_json(path: str, result: dict) -> None:
     print(f"JSON 快照已写入：{json_path}")
 
 
+def cmd_brief(args) -> int:
+    config = load_config(args.config)
+    if args.extra_root:
+        config.setdefault("extra_sources", []).append(
+            {"name": "custom", "paths": args.extra_root})
+    result = run_pipeline(config)
+    briefs = briefing_mod.build_brief(
+        result["threads"], result["conversations"],
+        only_durable=not args.all_kinds)
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(
+        json.dumps(briefs, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"证据包已写入：{out_path}（{len(briefs)} 个目标）")
+    return 0
+
+
 def cmd_doctor(args) -> int:
     config = load_config(args.config)
     discovered = discovery_mod.discover(config)
@@ -199,6 +218,14 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument("--extra-root", action="append", help="额外扫描目录")
     scan.add_argument("--quiet", action="store_true")
     scan.set_defaults(func=cmd_scan)
+
+    brief = sub.add_parser("brief", help="导出语义评估证据包")
+    brief.add_argument("--config")
+    brief.add_argument("--out", default="evidence_brief.json")
+    brief.add_argument("--extra-root", action="append")
+    brief.add_argument("--all-kinds", action="store_true",
+                       help="包含 gig/unknown，默认仅 durable")
+    brief.set_defaults(func=cmd_brief)
 
     doctor = sub.add_parser("doctor", help="查看来源发现与可读状态")
     doctor.add_argument("--config")
