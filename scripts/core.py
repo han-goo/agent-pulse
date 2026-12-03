@@ -56,7 +56,7 @@ def parse_ts(value: Any) -> str | None:
             epoch /= 1000.0
         try:
             return datetime.fromtimestamp(epoch, timezone.utc).replace(microsecond=0).isoformat()
-        except (OverflowError, OSErrorError, ValueError):
+        except (OverflowError, OSError, ValueError):
             return None
     if isinstance(value, str):
         try:
