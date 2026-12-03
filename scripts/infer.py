@@ -10,7 +10,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from models import Conversation, GoalThread
+from models import (WORK_DURABLE, WORK_GIG, Conversation, GoalThread)
+
+# A piecework/one-off deliverable is scored down even when it has outputs, so it
+# never outranks a compounding goal; a reused asset earns a small growth bonus.
+GIG_FACTOR = 0.15
+DURABLE_REUSE_BONUS = 8
 
 
 @dataclass
@@ -56,12 +61,24 @@ def _assess(thread: GoalThread, by_id: dict) -> Assessment:
     if open_count:
         score += 10
         signals.append(f"{open_count} 个仍未做出的决定")
-    emphasis_count = sum(len(c.insight.emphasis) for c in convs)
+    emphasis_count = sum(len(c.insight.outputs) for c in convs)
     if emphasis_count:
         score += 10
         signals.append(f"{emphasis_count} 次明确强调或纠正助手")
 
-    score = min(100.0, score * avg_weight)
+    score = score * avg_weight
+    if thread.work_kind == WORK_GIG:
+        score *= GIG_FACTOR
+        signals.append("一次性计件/问答交付，已降权且不进持续行动清单")
+    elif thread.work_kind == WORK_DURABLE:
+        reuse_count = sum(1 for c in convs
+                          for s in c.durable_signals
+                          if s.startswith("复用资产"))
+        bonus = min(DURABLE_REUSE_BONUS, 2 * reuse_count)
+        score += bonus
+        if reuse_count:
+            signals.append(f"可复用资产被跨会话推进（+{bonus}）")
+    score = min(100.0, score)
     stage = _stage(thread, output_count, open_count)
     inferences = _inferences(stage, one_shots, convs)
     return Assessment(thread, round(score, 1), stage, signals, inferences)
