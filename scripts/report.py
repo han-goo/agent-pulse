@@ -47,6 +47,11 @@ def _window(conversations) -> str:
     return f"{min(starts)[:10]} 至 {max(ends)[:10]}"
 
 
+def _short(text: str, limit: int) -> str:
+    s = " ".join((text or "").split())
+    return s if len(s) <= limit else s[:limit].rstrip() + "…"
+
+
 def _headline(assessments, recommendations) -> list[str]:
     active = [a for a in assessments if a.stage != "abandoned"]
     lines = ["## 先看这三件事\n"]
@@ -60,7 +65,11 @@ def _headline(assessments, recommendations) -> list[str]:
     blocked = next((a for a in assessments if a.stage == "blocked"), None)
     lines.append("\n**最值得先解决的卡点：**")
     if blocked:
-        lines.append(f"- {blocked.thread.repeated_blocker or blocked.thread.title}")
+        if blocked.thread.repeated_blocker:
+            lines.append(
+                f"- {blocked.thread.title}：{_short(blocked.thread.repeated_blocker, 50)}")
+        else:
+            lines.append(f"- {blocked.thread.title}")
     else:
         lines.append("- 未发现明确未解决的卡点")
     lines.append("\n**如果今天只做一件事：**")
@@ -88,7 +97,7 @@ def _actions(recommendations) -> list[str]:
             lines.append(f"{rec.rank}. {rec.action}{tag} —— {rec.first_step}")
     if len(recommendations) < 20:
         lines.append(f"\n_本次证据能支撑 {len(recommendations)} 条，"
-                     "未为凑满 20 条降低个性化标准。_")
+                     "未为凑满 20 条降低个性化标准。")
     return lines
 
 
@@ -99,7 +108,7 @@ def _coverage_table(coverage) -> list[str]:
         lines.append(
             f"| {src.product} | {src.status} | {src.conversation_count} | "
             f"{(src.first_date or '—')[:10]} | {(src.last_date or '—')[:10]} | "
-            f"{src.gaps or '—'} |")
+            f"src.gaps or '—' |")
     return lines
 
 
