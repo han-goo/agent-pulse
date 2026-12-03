@@ -49,6 +49,17 @@ REAL_EXTENSIONS = frozenset({
     "rb", "php", "vue", "ppt", "pptx", "dxf", "step", "stp", "sldprt",
 })
 _HEX_NAME_RE = re.compile(r"^[0-9a-f]{12,}$")
+# Core stems that mark generic pipeline/utility files, not owned assets.
+GENERIC_STEMS = frozenset({
+    "verify", "gen", "common", "core", "config", "findings", "baseline",
+    "result", "results", "search", "add", "headers", "openclaw", "decision",
+    "table", "assumption", "register", "render", "harness", "grounding",
+    "loads", "power", "sources", "segments", "matrix", "index", "prompt",
+    "rubrics", "build", "utils", "helper", "tplv", "thumbnail", "image",
+    "screenshot", "clipboard", "canonical", "review",
+})
+_LEAD_NUM_RE = re.compile(r"^\d+[_\-]")
+_VER_TAIL_RE = re.compile(r"[_\-]?v?\d+$")
 
 # --- Gig signals ------------------------------------------------------------
 # Numbered task id, standard answer, model-scoring action, spreadsheet drill.
@@ -118,6 +129,13 @@ def _norm_file(raw: str) -> str | None:
     if stem.startswith("_"):                  # batch attachment / temp file
         return None
     if "clipboard" in stem or _HEX_NAME_RE.match(stem):
+        return None
+    # Reduce to core stems (drop a leading number and version suffix) and reject
+    # generic pipeline/utility names such as verify.py / gen_extra.py / 00_table.
+    core = _LEAD_NUM_RE.sub("", stem)
+    core = _VER_TAIL_RE.sub("", core)
+    stems = set(re.split(r"[_\-]", core))
+    if stems & GENERIC_STEMS:
         return None
     return base
 
