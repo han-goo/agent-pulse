@@ -1,151 +1,223 @@
 #!/usr/bin/env python3
-"""Agent Pulse — scan local AI coding agents and produce prioritized work items.
+"""Agent Pulse — understand your work across local AI agents.
 
-Usage:
-    python agent_pulse.py scan [--config FILE] [--json OUT] [--md OUT]
-                               [--days N] [--roots DIR ...]
-    python agent_pulse.py doctor [--config FILE]
+Pipeline: discover -> read sources -> normalize -> understand -> aggregate
+-> apply corrections -> infer importance -> recommend -> report.
 
-Only the Python standard library is required.
+Subcommands:
+    scan     run the full pipeline and write a report / JSON snapshot
+    doctor   list what was discovered and how each source can be read
+    import   read an official export from an encrypted product
+    correct  save a user correction (completed | unrelated | not_important)
+
+Standard library only. All source data is opened read-only.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import sys
-import time
+from datetime import datetime, timezone
 from pathlib import Path
 
-# Allow running both as ``python agent_pulse.py`` and ``python -m``.
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from adapters import build_adapters  # noqa: E402
-from adapters.base import expand_path  # noqa: E402
-from prioritize import run_priority  # noqa: E402
-from report import render_json, render_markdown  # noqa: E402
-
-DEFAULT_CONFIG = {
-    "lookback_days": 14,
-    "roots": [],
-    "adapters": {},
-    "extra_sources": [],
-    "git": {"enabled": True, "max_depth": 3},
-}
+import corrections as corrections_mod  # noqa: E402
+import discovery as discovery_mod  # noqa: E402
+import importer  # noqa: E402
+import normalize as normalize_mod  # noqa: E402
+import recommend as recommend_mod  # noqa: E402
+import report as report_mod  # noqa: E402
+import understand as understand_mod  # noqa: E402
+from aggregate import aggregate  # noqa: E402
+from infer import infer_all  # noqa: E402
+from models import (SRC_EXPORT, SRC_FAILED, SRC_INDEX, SRC_PARTIAL,
+                    SRC_READABLE, SourceCoverage, to_jsonable)  # noqa: E402
+from sources import build_source  # noqa: E402
 
 
 def load_config(path: str | None) -> dict:
-    config = json.loads(json.dumps(DEFAULT_CONFIG))  # deep copy
-    config_path = Path(path) if path else SCRIPT_DIR.parent / "assets" / "config.json"
-    if config_path.is_file():
-        try:
-            user_config = json.loads(
-                config_path.read_text(encoding="utf-8")
-            )
-            if isinstance(user_config, dict):
-                config.update(user_config)
-        except (OSError, json.JSONDecodeError) as exc:
-            print(f"警告：配置文件读取失败，使用默认配置（{exc}）", file=sys.stderr)
-    config["roots"] = [str(expand_path(p)) for p in config.get("roots", [])]
-    return config
+    if not path:
+        return {}
+    config_path = Path(path)
+    try:
+        return json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"警告：配置读取失败，使用默认配置（{exc}）", file=sys.stderr)
+        return {}
 
 
-def prepare_runtime(config: dict, days: int | None, roots: list[str]) -> dict:
-    if days is not None:
-        config["lookback_days"] = days
-    if roots:
-        config["roots"].extend(str(expand_path(r)) for r in roots)
-    lookback = float(config.get("lookback_days", 14))
-    config["_cutoff_ts"] = time.time() - lookback * 86400
-    config["max_depth"] = int(config.get("git", {}).get("max_depth", 3))
-    return config
+def run_pipeline(config: dict) -> dict:
+    reference_dt = datetime.now(timezone.utc)
+    discovered = discovery_mod.discover(config)
 
+    by_product: dict[str, list] = {}
+    all_conversations = []
+    coverage: list[SourceCoverage] = []
 
-def run_scan(config: dict) -> dict:
-    adapters = build_adapters(config)
-    git_enabled = config.get("git", {}).get("enabled", True)
-
-    snapshots = []
-    cwd_hints: set[str] = set()
-    git_adapter = None
-    for adapter in adapters:
-        if adapter.name == "git":
-            git_adapter = adapter
+    for d in discovered:
+        convs = []
+        if d.reader == "encrypted" or d.format == "encrypted":
+            coverage.append(SourceCoverage(
+                product=d.name, client_found=d.client_found,
+                storage_found=bool(d.storage_paths), can_read=False,
+                status=SRC_EXPORT, gaps="本地加密，需官方导出后用 import 读取"))
             continue
-        snapshot = adapter.scan()
-        snapshots.append(snapshot)
-        for session in snapshot.sessions:
-            if session.cwd:
-                cwd_hints.add(session.cwd)
+        source = build_source(d, config)
+        if source is None:
+            coverage.append(_coverage(d, [], SRC_FAILED, "无可用读取器"))
+            continue
+        try:
+            convs = source.read()
+        except Exception as exc:  # a whole-source failure must not abort the run
+            coverage.append(_coverage(d, [], SRC_FAILED, str(exc)))
+            continue
+        normalize_mod.normalize_all(convs)
+        understand_mod.understand_all(convs, reference_dt)
+        by_product[d.name] = convs
+        all_conversations.extend(convs)
+        coverage.append(_coverage(d, convs, _status_for(d, convs)))
 
-    if git_enabled and git_adapter is not None:
-        git_adapter.config["cwd_hints"] = sorted(cwd_hints)
-        snapshots.append(git_adapter.scan())
+    threads = aggregate(all_conversations)
+    user_corrections = corrections_mod.load(config.get("corrections_path"))
+    corrections_mod.apply_to_threads(threads, user_corrections)
+    assessments = infer_all(threads, all_conversations)
+    recommendations = recommend_mod.build(
+        assessments, all_conversations, user_corrections)
+    markdown = report_mod.render(
+        assessments, recommendations, coverage, all_conversations)
+    return {
+        "coverage": coverage,
+        "conversations": all_conversations,
+        "threads": threads,
+        "assessments": assessments,
+        "recommendations": recommendations,
+        "markdown": markdown,
+    }
 
-    return run_priority(
-        snapshots,
-        user_profile=config.get("user_profile"),
-        weighting=config.get("weighting"),
-    )
+
+def _status_for(d, convs) -> str:
+    if d.reader == "editor":
+        return SRC_INDEX
+    if any("仅存元数据" in n for c in convs for n in c.notes):
+        return SRC_PARTIAL
+    return SRC_READABLE
 
 
-def cmd_scan(args: argparse.Namespace) -> int:
-    config = prepare_runtime(load_config(args.config), args.days, args.roots)
-    result = run_scan(config)
+def _coverage(d, convs, status: str, gaps: str = "") -> SourceCoverage:
+    dated = [c for c in convs if c.last_active or c.started_at]
+    starts = [c.started_at for c in dated if c.started_at]
+    ends = [c.last_active for c in dated if c.last_active]
+    return SourceCoverage(
+        product=d.name, client_found=d.client_found,
+        storage_found=bool(d.storage_paths),
+        can_read=status in (SRC_READABLE, SRC_PARTIAL),
+        conversation_count=len([c for c in convs if c.messages]),
+        first_date=min(starts) if starts else None,
+        last_date=max(ends) if ends else None,
+        status=status, gaps=gaps)
+
+
+def cmd_scan(args) -> int:
+    config = load_config(args.config)
+    if args.extra_root:
+        config.setdefault("extra_sources", []).append(
+            {"name": "custom", "paths": args.extra_root})
+    result = run_pipeline(config)
     if args.json:
-        json_path = expand_path(args.json)
-        json_path.parent.mkdir(parents=True, exist_ok=True)
-        json_path.write_text(render_json(result), encoding="utf-8")
-        if not args.quiet:
-            print(f"JSON 结果已写入：{json_path}")
+        _write_json(args.json, result)
     if args.md:
-        md_path = expand_path(args.md)
+        md_path = Path(args.md)
         md_path.parent.mkdir(parents=True, exist_ok=True)
-        md_path.write_text(render_markdown(result), encoding="utf-8")
+        md_path.write_text(result["markdown"], encoding="utf-8")
         if not args.quiet:
             print(f"Markdown 报告已写入：{md_path}")
     if not args.json and not args.md:
-        sys.stdout.write(render_markdown(result))
+        sys.stdout.write(result["markdown"])
     return 0
 
 
-def cmd_doctor(args: argparse.Namespace) -> int:
-    config = prepare_runtime(load_config(args.config), None, [])
-    adapters = build_adapters(config)
-    print(f"{'数据源':<14}{'状态':<10}路径")
-    print("-" * 72)
-    for adapter in adapters:
-        paths = adapter.resolve_paths()
-        status = "可用" if paths else "未发现"
-        print(f"{adapter.name:<14}{status:<10}{paths[0] if paths else '-'}")
-        for extra in paths[1:]:
-            print(f"{'':<24}{extra}")
+def _write_json(path: str, result: dict) -> None:
+    json_path = Path(path)
+    json_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {k: v for k, v in result.items() if k != "markdown"}
+    json_path.write_text(
+        json.dumps(to_jsonable(payload), ensure_ascii=False, indent=2),
+        encoding="utf-8")
+    print(f"JSON 快照已写入：{json_path}")
+
+
+def cmd_doctor(args) -> int:
+    config = load_config(args.config)
+    discovered = discovery_mod.discover(config)
+    print(f"{'产品':<16}{'格式':<10}{'状态':<16}存储路径")
+    print("-" * 80)
+    for d in discovered:
+        state = "需导出" if d.reader == "encrypted" else (
+            "仅索引" if d.reader == "editor" else "可读取")
+        first = d.storage_paths[0] if d.storage_paths else "-"
+        print(f"{d.name:<16}{d.format:<10}{state:<16}{first}")
+    return 0
+
+
+def cmd_import(args) -> int:
+    config = load_config(args.config)
+    conversations = importer.import_path(args.file, product=args.product)
+    normalize_mod.normalize_all(conversations)
+    understand_mod.understand_all(conversations)
+    out_path = Path(args.out) if args.out else Path("imported_snapshot.json")
+    _write_json(str(out_path), {
+        "conversations": conversations, "coverage": [],
+        "threads": [], "assessments": [], "recommendations": []})
+    print(f"导入 {len(conversations)} 个会话 -> {out_path}")
+    return 0
+
+
+def cmd_correct(args) -> int:
+    correction = corrections_mod.add(
+        args.type, args.target, args.note or "",
+        path=args.corrections_file)
+    print(f"已保存更正：{correction.type} -> {correction.target}")
     return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Agent Pulse 扫描器")
+    parser = argparse.ArgumentParser(description="Agent Pulse")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    scan = sub.add_parser("scan", help="扫描所有 agent 并生成优先级结果")
-    scan.add_argument("--config", help="配置文件路径")
-    scan.add_argument("--json", help="JSON 输出路径")
+    scan = sub.add_parser("scan", help="扫描并生成个人行动报告")
+    scan.add_argument("--config")
+    scan.add_argument("--json", help="JSON 快照输出路径")
     scan.add_argument("--md", help="Markdown 报告输出路径")
-    scan.add_argument("--days", type=int, help="回溯天数（覆盖配置）")
-    scan.add_argument("--roots", nargs="+", help="额外的项目根目录")
-    scan.add_argument("--quiet", action="store_true", help="仅写文件，不打印路径")
+    scan.add_argument("--extra-root", action="append", help="额外扫描目录")
+    scan.add_argument("--quiet", action="store_true")
     scan.set_defaults(func=cmd_scan)
 
-    doctor = sub.add_parser("doctor", help="列出各数据源的探测状态")
-    doctor.add_argument("--config", help="配置文件路径")
+    doctor = sub.add_parser("doctor", help="查看来源发现与可读状态")
+    doctor.add_argument("--config")
     doctor.set_defaults(func=cmd_doctor)
+
+    imp = sub.add_parser("import", help="导入官方导出文件")
+    imp.add_argument("file", help="导出的 JSON/JSONL/zip 文件或目录")
+    imp.add_argument("--product", default="generic")
+    imp.add_argument("--out")
+    imp.add_argument("--config")
+    imp.set_defaults(func=cmd_import)
+
+    corr = sub.add_parser("correct", help="保存你的更正")
+    corr.add_argument("type", choices=["completed", "unrelated",
+                                       "not_important", "custom"])
+    corr.add_argument("target")
+    corr.add_argument("--note", default="")
+    corr.add_argument("--corrections-file")
+    corr.set_defaults(func=cmd_correct)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
+    args = build_parser().parse_args(argv)
     return args.func(args)
 
 
