@@ -13,7 +13,8 @@ from collections import Counter, defaultdict
 from models import WORK_DURABLE, WORK_GIG, WORK_UNKNOWN, Conversation
 
 GENERIC_FILES = frozenset({
-    'config.json', 'package.json', 'package-lock.json', 'readme.md',
+    'config.json', 'settings.json', 'package.json', 'package-lock.json',
+    'readme.md',
     'workspace.json', 'tsconfig.json', '.gitignore', 'database.db',
     'index.js', 'index.ts', 'main.py', 'app.py', 'requirements.txt',
     'makefile', 'state.vscdb', 'tasks-index.sqlite', 'workbuddy.db',
@@ -77,12 +78,20 @@ STRONG_ENT = ('技能', 'skill', '网页', '小程序', '代码库', '书稿', '
 WEAK_ENT = ('系统', '平台', '产品', '模型', '工具')
 PROJECT_MARK = ('水肥', '宿州', '作物生长', '砂姜黑土', '自研')
 TOOLCHAIN = ('中转站', '网关', 'openclaw', '配置', 'config')
+# Third-party tools that are operated rather than owned. Configuring/updating
+# them or fixing a startup error is one-off ops, not a reusable personal asset,
+# unless an explicit self-built product/project signal is also present.
+THIRD_PARTY_TOOLS = ('openclaw',)
+OPS_MARKERS = (
+    'gateway', 'openclaw update', '配置错误', '启动失败', 'anomaly',
+    'missing-meta', '终端', '能直接复制使用', '重新发一个', '日志', 'doctor',
+)
 ACADEMIC = ('论文', '期刊', '开题', '学报', '参考文献', '小论文', 'sci')
 PROJECT_CWD = ('草稿', '记账', '日常问答')
 SELF_MARK = ('我的', '我们', '本课题组', '我课题组', '本校', '本人')
 
 NUM_RE = re.compile(r'\d+')
-PUNCT_RE = re.compile(r'[#_\-\s]+')
+PUNCT_RE = re.compile(r'#[_\-\s]+')
 CLUSTER_RE = re.compile(r'\d|任务|题|模型|评分|质检')
 
 
@@ -144,6 +153,14 @@ def _gig(conv, registry):
     e = [w for w in EXEC_MARKERS if w in _text(conv).lower()]
     if e and not self_owned:
         out.append('评测执行语境：' + SEP.join(e[:3]))
+    body_low = _text(conv).lower()
+    if any(t in body_low for t in THIRD_PARTY_TOOLS):
+        ops = [w for w in OPS_MARKERS if w in body_low]
+        self_build = (any(w in title for w in OWNED_PRODUCT)
+                      or any(w in title for w in PROJECT_MARK)
+                      or any(w in low for w in STRONG_ENT))
+        if ops and not self_build:
+            out.append('第三方工具运维：一次性配置/排障（' + SEP.join(ops[:3]) + '）')
     p = _pattern(title)
     if registry[p] >= 4 and CLUSTER_RE.search(title):
         out.append(f'属于 {registry[p]} 个同构编号/模板任务之一')
@@ -185,7 +202,8 @@ def _durable(conv, reuse, id_map):
         marks = [w for w in PROJECT_MARK if w in title]
         out.append('自研项目推进：' + SEP.join(marks[:2]))
     tc = [w for w in TOOLCHAIN if w in low]
-    if tc and has_out:
+    self_build = bool(owned or project or strong or (acad and self_hit))
+    if tc and has_out and self_build:
         out.append('个人工具链配置：' + SEP.join(tc[:2]))
     return out
 
