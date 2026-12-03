@@ -25,6 +25,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import corrections as corrections_mod  # noqa: E402
+import classify as classify_mod  # noqa: E402
 import discovery as discovery_mod  # noqa: E402
 import importer  # noqa: E402
 import normalize as normalize_mod  # noqa: E402
@@ -80,6 +81,9 @@ def run_pipeline(config: dict) -> dict:
         all_conversations.extend(convs)
         coverage.append(_coverage(d, convs, _status_for(d, convs)))
 
+    # Global work-nature classification needs every conversation, so it runs
+    # after all sources are collected and before goals are aggregated.
+    classify_mod.classify_all(all_conversations)
     threads = aggregate(all_conversations)
     user_corrections = corrections_mod.load(config.get("corrections_path"))
     corrections_mod.apply_to_threads(threads, user_corrections)
@@ -167,6 +171,7 @@ def cmd_import(args) -> int:
     conversations = importer.import_path(args.file, product=args.product)
     normalize_mod.normalize_all(conversations)
     understand_mod.understand_all(conversations)
+    classify_mod.classify_all(conversations)
     out_path = Path(args.out) if args.out else Path("imported_snapshot.json")
     _write_json(str(out_path), {
         "conversations": conversations, "coverage": [],
@@ -183,7 +188,7 @@ def cmd_correct(args) -> int:
     return 0
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser() -> argparseParser:
     parser = argparse.ArgumentParser(description="Agent Pulse")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -208,7 +213,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     corr = sub.add_parser("correct", help="保存你的更正")
     corr.add_argument("type", choices=["completed", "unrelated",
-                                       "not_important", "custom"])
+                                       "not_important", "custom",
+                                       "mark_gig", "mark_durable"])
     corr.add_argument("target")
     corr.add_argument("--note", default="")
     corr.add_argument("--corrections-file")
