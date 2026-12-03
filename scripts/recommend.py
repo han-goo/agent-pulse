@@ -25,8 +25,8 @@ def build(assessments: list[Assessment],
             continue
         convs = [by_id[cid] for cid in assessment.thread.conversation_ids
                  if cid in by_id]
-        if convs and all(c.one_shot for c in convs):
-            continue  # one-off questions are down-weighted, not turned into goals
+        if convs and all(c.query_only for c in convs):
+            continue  # closed Q&A (incl. one-offs) carries no action to advance
         rec = _recommendation(assessment, convs)
         if rec:
             candidates.append(rec)
