@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from core import data_dirs, expand, is_sqlite
+from core import data_dirs, expand, is_sqlite, walk_files_bounded
 
 
 @dataclass
@@ -55,12 +55,12 @@ PRODUCT_SPECS: list[ProductSpec] = [
                 ["local/Doubao/Local State"], "encrypted", "encrypted"),
     ProductSpec("claude-code", ["home/.claude/projects"],
                 ["home/.claude"], "jsonl", "claudecode"),
-    ProductSpec("cline", ["home/.cline"], "jsonl", "cline"),
-    ProductSpec("gemini", ["home/.gemini"], "jsonl", "gemini"),
+    ProductSpec("cline", ["home/.cline"], format="jsonl", reader="cline"),
+    ProductSpec("gemini", ["home/.gemini"], format="jsonl", reader="gemini"),
     ProductSpec("vscode", ["appdata/Code/User"],
                 ["appdata/Code/User"], "sqlite", "editor"),
     ProductSpec("cursor", ["appdata/Cursor/User"],
-                ["appdata/Cursor/User"], "sqlite", "editor"),
+                ["appdata/Code/User"], "sqlite", "editor"),
     ProductSpec("windsurf", ["appdata/Windsurf/User"],
                 ["appdata/Windsurf/User"], "sqlite", "editor"),
 ]
@@ -128,6 +128,19 @@ def _disabled(config: dict[str, Any], name: str) -> bool:
     return isinstance(enabled, dict) and not enabled.get(name, True)
 
 
+# Real-machine directories that contain JSONL/SQLite but are not AI agent
+# products (proxies, sync clients, package containers, reference managers...).
+NON_AGENT_DIRS = frozenset({
+    ".local", "clash plus", "tencent", "wxdrive", "xqnetwork",
+    "zotero", "packages", "quark",
+})
+
+
+def _has_agent_data(root: Path) -> bool:
+    """True if a bounded, cache-aware sweep finds agent-style data files."""
+    return any(walk_files_bounded(root, (".jsonl", ".sqlite")))
+
+
 def _heuristic(dirs: dict[str, Path], seen: set[str],
                config: dict[str, Any]) -> list[DiscoveredSource]:
     """Find hidden home dirs / app-data products not covered by the spec table."""
@@ -144,7 +157,10 @@ def _heuristic(dirs: dict[str, Path], seen: set[str],
             if any(str(s) == str(child)
                    or str(s).startswith(str(child) + os.sep) for s in seen):
                 continue
-            has_data = any(child.rglob("*.jsonl")) or any(child.rglob("*.sqlite"))
+            # Real-machine non-agent apps that happen to hold JSONL/SQLite.
+            if child.name.lower() in NON_AGENT_DIRS:
+                continue
+            has_data = _has_agent_data(child)
             if not has_data:
                 continue
             seen.add(str(child))
