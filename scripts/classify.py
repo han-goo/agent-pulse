@@ -5,7 +5,8 @@ global context that per-conversation understanding cannot see:
 
 * a registry of structurally identical (templated, numbered) conversations;
 * a reuse graph built from concrete files/assets mentioned across conversations;
-* explicit asset-building and personal-entity language.
+* working-directory names and in-text evaluation-execution markers;
+* explicit owned-product and asset-building language.
 
 Two effort patterns are distinguished:
 
@@ -15,10 +16,11 @@ Two effort patterns are distinguished:
                tool, Skill, codebase, template, thesis or product that is reused
                and iterated across separate conversations and days.
 
-Classification is conservative. Gig uses high-precision hard rules (verified on
-real data with zero personal-business false positives); durable needs positive
-evidence; anything short of either stays ``unknown`` rather than being forced.
-Every decision records human-readable, auditable signals.
+Classification is conservative. Gig uses high-precision rules (verified on real
+data with zero personal-business false positives); durable needs positive
+evidence; bare words such as "tool/framework/product" never decide on their own
+because question-bank text is full of them. Anything short of either stays
+``unknown`` rather than being forced. Every decision records auditable signals.
 """
 from __future__ import annotations
 
@@ -27,14 +29,16 @@ from collections import Counter, defaultdict
 
 from models import (WORK_DURABLE, WORK_GIG, WORK_UNKNOWN, Conversation)
 
-# A concrete file mention. Generic/config files cannot identify one deliverable.
+# --- File mention detection -------------------------------------------------
 FILE_RE = re.compile(r"[A-Za-z0-9_./\\\-]+\.[a-zA-Z0-9]{1,5}")
 GENERIC_FILES = frozenset({
     "config.json", "package.json", "package-lock.json", "readme.md",
     "workspace.json", "tsconfig.json", ".gitignore", "database.db",
     "index.js", "index.ts", "main.py", "app.py", "requirements.txt",
     "makefile", "state.vscdb", "tasks-index.sqlite", "workbuddy.db",
-    "app.xml", "core.xml",
+    "app.xml", "core.xml", "common.py", "core.py", "config.toml",
+    "config.yaml", "results.json", "node.js", "next.js", "prompt.md",
+    "index.html", "rubrics.json", "render.py", "codex.py",
 })
 # Only real file extensions count; measurements like 0.4mm / 44.19 never do.
 REAL_EXTENSIONS = frozenset({
@@ -44,26 +48,49 @@ REAL_EXTENSIONS = frozenset({
     "jpeg", "gif", "sh", "java", "c", "cpp", "h", "hpp", "ipynb", "go", "rs",
     "rb", "php", "vue", "ppt", "pptx", "dxf", "step", "stp", "sldprt",
 })
+_HEX_NAME_RE = re.compile(r"^[0-9a-f]{12,}$")
 
-# High-precision piecework patterns (numbered task ids, standard answers,
-# model-scoring actions, templated spreadsheet drills, question-set titles).
+# --- Gig signals ------------------------------------------------------------
+# Numbered task id, standard answer, model-scoring action, spreadsheet drill.
 GIG_PATTERNS = [
     re.compile(r"^\d{3,}[-_]"),
     re.compile(r"标准答案|标答|码道|期返修|期-返修"),
     re.compile(r"(评分|评审|评估|质检|打分).{0,6}(模型|表现|回复|任务)"),
     re.compile(r"^(用XLOOKUP|用嵌套IF|用SORT|用VLOOKUP|用INDEX)"),
-    re.compile(r"高经济|开放推荐|题目精选|难题精选"),
 ]
+# Question-bank / item-authoring wording in the title.
+QUESTION_WORDS = (
+    "出题", "题库", "测试题", "决策题", "决策类", "决策分析", "题目精选",
+    "开放推荐", "高经济", "taxonomy", "评分点", "评估规范", "多维度评估",
+    "题目",
+)
+# Working-directory fragments that name a piecework workspace.
+GIG_CWD_WORDS = (
+    "质检", "高经济", "汽车专项", "长程任务", "任务推进", "第一批",
+    "返修", "储备", "福尔摩斯", "领航计划", "回声计划", "试标",
+    "skills-excel", "aau-", "100个跨学科",
+)
+# In-text markers that an evaluation/annotation run is being executed.
+EXEC_MARKERS = ("试标", "rubrics", "评分细则", "评分表", "标注任务")
+# Personal-business wording that suppresses the question-word gig rule.
+PERSONAL_PROTECT_WORDS = (
+    "求职", "简历", "择业", "合同", "协议", "辞退", "外包", "我家", "我的",
+)
 
-# Building a reusable asset (must be backed by output/reuse, not a bare word).
-DURABLE_ASSET_WORDS = (
-    "skill", "工具", "工作流", "模板", "框架", "封装", "可复用", "集优",
-    "沉淀", "方法论", "组件", "组件库", "资产", "代码库", "函数库",
+# --- Durable signals --------------------------------------------------------
+# Owned products that keep durable status even under a numbered folder.
+OWNED_PRODUCT_WORDS = ("词光",)
+# A build action on an owned entity in the title, backed by real output.
+BUILD_ACTION_WORDS = (
+    "设计", "开发", "搭建", "规划", "迭代", "封装", "构建", "自研", "梳理",
+    "优化",
 )
-# The person's own long-running academic/business entities.
-PERSONAL_ENTITY_WORDS = (
-    "论文", "书稿", "简历", "求职", "产品", "平台", "系统", "专利",
+OWNED_ENTITY_WORDS = (
+    "技能", "skill", "网页", "系统", "平台", "产品", "小程序", "工具",
+    "代码库", "书稿", "模型", "exe", "简历",
 )
+# Personal AI toolchain/gateway configuration.
+TOOLCHAIN_WORDS = ("中转站", "网关", "openclaw", "配置", "config")
 
 # A numbered/templated title reduced to a structural pattern.
 _NUMBER_RE = re.compile(r"\d+")
@@ -88,12 +115,20 @@ def _norm_file(raw: str) -> str | None:
         return None
     if not any(ch.isalpha() for ch in stem):  # pure-number stem: a measurement
         return None
+    if stem.startswith("_"):                  # batch attachment / temp file
+        return None
+    if "clipboard" in stem or _HEX_NAME_RE.match(stem):
+        return None
     return base
 
 
 def _all_text(conv: Conversation) -> str:
-    return " ".join([conv.title or ""]
-                    + [m.text for m in conv.messages])
+    return " ".join([conv.title or ""] + [m.text for m in conv.messages])
+
+
+def _cwd_is_gig(cwd: str | None) -> bool:
+    low = (cwd or "").lower()
+    return any(w in low for w in GIG_CWD_WORDS)
 
 
 def _build_registry(conversations: list[Conversation]) -> Counter:
@@ -101,7 +136,7 @@ def _build_registry(conversations: list[Conversation]) -> Counter:
 
 
 def _build_reuse(conversations: list[Conversation]) -> dict[str, set]:
-    """Distinctive file -> set of conversations that mention it."""
+    """Distinctive real file -> set of conversations that mention it."""
     reuse: dict[str, set] = defaultdict(set)
     for conv in conversations:
         keys = {k for k in (_norm_file(x) for x in FILE_RE.findall(_all_text(conv)))
@@ -111,42 +146,83 @@ def _build_reuse(conversations: list[Conversation]) -> dict[str, set]:
     return reuse
 
 
-def _gig_hard(conv: Conversation, registry: Counter) -> list[str]:
+def _reuse_is_durable(conv_ids: set, id_map: dict) -> tuple[bool, int, int]:
+    """A shared file is durable unless it mainly lives in piecework folders."""
+    members = [id_map[i] for i in conv_ids]
+    n = len(members)
+    in_gig = sum(1 for c in members if _cwd_is_gig(c.cwd))
+    return (in_gig / n) < 0.5, in_gig, n
+
+
+def _gig_signals(conv: Conversation, registry: Counter) -> list[str]:
     title = conv.title or ""
+    low = title.lower()
     signals: list[str] = []
-    for pat in GIG_PATTERNS:
+    for idx, pat in enumerate(GIG_PATTERNS):
         match = pat.search(title)
-        if match:
-            signals.append(f"计件特征：{match.group(0)}")
+        if not match:
+            continue
+        # An owned product suppresses the numbered-id rule (e.g. 61004-词光).
+        if idx == 0 and any(w in title for w in OWNED_PRODUCT_WORDS):
+            continue
+        signals.append(f"计件特征：{match.group(0)}")
+    # Question-bank wording, unless personal-business wording protects it.
+    if not any(w in title for w in PERSONAL_PROTECT_WORDS):
+        qhits = [w for w in QUESTION_WORDS if w in low]
+        if qhits:
+            signals.append("题库/出题语境：" + "、".join(qhits[:3]))
+    # Piecework working directory.
+    if _cwd_is_gig(conv.cwd):
+        hit = next(w for w in GIG_CWD_WORDS if w in (conv.cwd or "").lower())
+        signals.append(f"计件工作区目录：{hit}")
+    # Evaluation-execution markers anywhere in the text.
+    text = _all_text(conv)
+    ehits = [w for w in EXEC_MARKERS if w in text.lower()]
+    if ehits:
+        signals.append("评测执行语境：" + "、".join(ehits[:3]))
+    # Templated cluster.
     pattern = _pattern(title)
     if registry[pattern] >= 4 and _CLUSTER_MARKER.search(title):
         signals.append(f"属于 {registry[pattern]} 个同构编号/模板任务之一")
     return signals
 
 
-def _durable_evidence(conv: Conversation, reuse: dict[str, set]) -> list[str]:
+def _durable_signals(conv: Conversation, reuse: dict[str, set],
+                     id_map: dict) -> list[str]:
+    title = conv.title or ""
+    low = title.lower()
     text = _all_text(conv)
-    signals: list[str] = []
-    # Reused concrete asset: a distinctive file this conversation touches is
-    # also worked on by at least one other conversation (a real handoff/reuse).
-    shared = sorted({k for k in (_norm_file(x) for x in FILE_RE.findall(text))
-                     if k and len(reuse.get(k, ())) >= 2})
-    for key in shared[:3]:
-        signals.append(f"复用资产：{key} 被 {len(reuse[key])} 个会话共同推进")
     has_output = bool(conv.insight.outputs)
-    asset_hits = [w for w in DURABLE_ASSET_WORDS if w in text.lower()]
-    if asset_hits and has_output:
-        signals.append("构建可复用资产：" + "、".join(asset_hits[:3]))
-    personal_hits = [w for w in PERSONAL_ENTITY_WORDS if w in text]
-    if personal_hits and has_output:
-        signals.append("个人学业/业务实体：" + "、".join(personal_hits[:2]))
+    signals: list[str] = []
+    # 1. A real reused asset, excluding piecework-pipeline files.
+    for key in sorted({k for k in (_norm_file(x) for x in FILE_RE.findall(text))
+                       if k}):
+        ids = reuse.get(key, set())
+        if len(ids) < 2:
+            continue
+        keep, _in_gig, n = _reuse_is_durable(ids, id_map)
+        if keep:
+            signals.append(f"复用资产：{key} 被 {n} 个会话共同推进")
+    # 2. Owned product under a numbered folder (e.g. 词光小程序).
+    owned = [w for w in OWNED_PRODUCT_WORDS if w in title]
+    if owned:
+        signals.append("自有产品迭代：" + "、".join(owned))
+    # 3. Build action on an owned entity in the title, with real output.
+    build = [w for w in BUILD_ACTION_WORDS if w in title]
+    entity = [w for w in OWNED_ENTITY_WORDS if w in low]
+    if build and entity and has_output:
+        signals.append(
+            f"个人项目建设：{'、'.join(entity[:2])}（{'、'.join(build[:2])}）")
+    # 4. Personal toolchain/gateway configuration, with real output.
+    toolchain = [w for w in TOOLCHAIN_WORDS if w in low]
+    if toolchain and has_output:
+        signals.append("个人工具链配置：" + "、".join(toolchain[:2]))
     return signals
 
 
 def _classify_one(conv: Conversation, registry: Counter,
-                  reuse: dict[str, set]) -> None:
-    # Closed one-off questions (identity/query-only) are non-compounding by
-    # definition; record why so they can be reported separately from piecework.
+                  reuse: dict[str, set], id_map: dict) -> None:
+    # Closed one-off questions are non-compounding by definition.
     if conv.meta_identity:
         conv.work_kind = WORK_GIG
         conv.gig_signals = ["闭环问答：模型身份/版本问题，无待推进事项"]
@@ -156,30 +232,26 @@ def _classify_one(conv: Conversation, registry: Counter,
         conv.gig_signals = ["闭环问答：单轮临时查询，无产出与复用"]
         return
 
-    gig_signals = _gig_hard(conv, registry)
-    durable_signals = _durable_evidence(conv, reuse)
+    gig = _gig_signals(conv, registry)
+    durable = _durable_signals(conv, reuse, id_map)
 
-    # High-precision gig rules win unless there is concrete reuse evidence,
-    # which is the one signal strong enough to keep a target in the main list.
-    reuse_signals = [s for s in durable_signals if s.startswith("复用资产")]
-    if gig_signals and not reuse_signals:
-        conv.work_kind = WORK_GIG
-        conv.gig_signals = gig_signals
-        conv.durable_signals = durable_signals
-        return
-    if durable_signals:
+    # Positive durable evidence wins; otherwise a gig rule classifies it;
+    # with neither, leave it unknown rather than force a label.
+    if durable:
         conv.work_kind = WORK_DURABLE
-        conv.gig_signals = gig_signals
-        conv.durable_signals = durable_signals
-        return
-    conv.work_kind = WORK_UNKNOWN
-    conv.gig_signals = gig_signals
-    conv.durable_signals = durable_signals
+        conv.gig_signals, conv.durable_signals = gig, durable
+    elif gig:
+        conv.work_kind = WORK_GIG
+        conv.gig_signals, conv.durable_signals = gig, durable
+    else:
+        conv.work_kind = WORK_UNKNOWN
+        conv.gig_signals, conv.durable_signals = gig, durable
 
 
 def classify_all(conversations: list[Conversation]) -> list[Conversation]:
     registry = _build_registry(conversations)
     reuse = _build_reuse(conversations)
+    id_map = {c.id: c for c in conversations}
     for conv in conversations:
-        _classify_one(conv, registry, reuse)
+        _classify_one(conv, registry, reuse, id_map)
     return conversations
