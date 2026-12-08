@@ -102,6 +102,6 @@ def _suppressed(thread: GoalThread, corrections: list[Correction]) -> bool:
     targets = {thread.id, thread.title}
     for correction in corrections:
         if correction.target in targets and correction.type in (
-                "not_important", "unrelated"):
+                "completed", "not_important", "unrelated"):
             return True
     return False

@@ -209,6 +209,15 @@ class PipelineTests(unittest.TestCase):
                  "text": "已完成该模型回复评分并提交，下面是评分结果与理由"}]}},
             ])
 
+        # --- Scenario K: 25-day-old query; high/medium profiles differ ---
+        recent = self.home / ".claude" / "projects" / "recent" / "recent.jsonl"
+        _write(recent, [
+            {"type": "user", "timestamp": "2026-11-08T09:00:00+00:00",
+             "message": {"content": "合肥后天天气怎么样"}},
+            {"type": "assistant", "timestamp": "2026-11-08T09:01:00+00:00",
+             "message": {"content": [{"type": "text", "text": "后天多云。"}]}},
+        ])
+
     def test_end_to_end(self):
         result = agent_pulse.run_pipeline({})
         convs = result["conversations"]
@@ -228,9 +237,11 @@ class PipelineTests(unittest.TestCase):
         # Scenario D: index-only coverage present but excluded from goals.
         cov_index = [c for c in result["coverage"] if c.status == "index_only"]
         self.assertTrue(cov_index)
-        self.assertFalse(
-            any(c.coverage == COVERAGE_INDEX for c in convs
-                if c in convs and False))
+        indexed_ids = {c.id for c in convs if c.coverage == COVERAGE_INDEX}
+        self.assertTrue(indexed_ids)
+        self.assertFalse(any(
+            cid in indexed_ids
+            for thread in threads for cid in thread.conversation_ids))
         # Recommendations are produced and ranked, no crash.
         self.assertTrue(result["recommendations"])
         self.assertIn("先看这三件事", result["markdown"])
@@ -298,6 +309,23 @@ class PipelineTests(unittest.TestCase):
         prof = profile_mod.load(prof_path)
         self.assertEqual(prof.one_shot_stale_days, 21)
         self.assertEqual(prof.one_shot_weight, 0.25)
+
+    def test_pipeline_loads_custom_profile(self):
+        profile_path = self.home / "profile-high.json"
+        profile_path.write_text(
+            json.dumps({"parallel_workload": "high"}), encoding="utf-8")
+
+        default = agent_pulse.run_pipeline({}, reference_dt=REF)
+        configured = agent_pulse.run_pipeline(
+            {"profile_path": str(profile_path)}, reference_dt=REF)
+
+        def recent(result):
+            return next(c for c in result["conversations"]
+                        if "合肥后天天气" in (c.title or ""))
+
+        self.assertFalse(recent(default).one_shot)  # 25 < medium threshold 30
+        self.assertTrue(recent(configured).one_shot)  # 25 >= high threshold 21
+        self.assertLessEqual(recent(configured).weight, 0.25)
 
     def test_duplicate_context_dedup(self):
         # Same injected text appearing twice in one conversation is collapsed.
@@ -418,6 +446,39 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(gw.work_kind, WORK_GIG)
         self.assertTrue(any("第三方工具运维" in s for s in gw.gig_signals))
         self.assertFalse(any("个人工具链配置" in s for s in gw.durable_signals))
+
+
+class RecommendationTests(unittest.TestCase):
+    def test_completed_goal_is_not_recommended_again(self):
+        import recommend
+        from infer import Assessment
+        from models import Correction, GoalThread, WORK_DURABLE
+
+        for target in ("goal-complete", "已经收尾的项目"):
+            with self.subTest(target=target):
+                thread = GoalThread(
+                    id="goal-complete", title="已经收尾的项目",
+                    status="delivered", work_kind=WORK_DURABLE)
+                assessment = Assessment(
+                    thread=thread, importance=80, stage="near_delivery")
+                correction = Correction(
+                    id="corr-complete", type="completed", target=target)
+                self.assertEqual(
+                    recommend.build([assessment], [], [correction]), [])
+
+    def test_open_near_delivery_goal_still_gets_a_recommendation(self):
+        import recommend
+        from infer import Assessment
+        from models import GoalThread, WORK_DURABLE
+
+        thread = GoalThread(
+            id="goal-open", title="尚未交付的项目",
+            status="active", work_kind=WORK_DURABLE)
+        assessment = Assessment(
+            thread=thread, importance=60, stage="near_delivery")
+        recommendations = recommend.build([assessment], [], [])
+        self.assertEqual(len(recommendations), 1)
+        self.assertIn("尚未交付的项目", recommendations[0].action)
 
 
 class TopicTests(unittest.TestCase):

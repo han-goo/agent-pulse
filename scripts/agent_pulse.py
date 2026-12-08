@@ -31,6 +31,7 @@ import briefing as briefing_mod  # noqa: E402
 import discovery as discovery_mod  # noqa: E402
 import importer  # noqa: E402
 import normalize as normalize_mod  # noqa: E402
+import profile as profile_mod  # noqa: E402
 import recommend as recommend_mod  # noqa: E402
 import report as report_mod  # noqa: E402
 import understand as understand_mod  # noqa: E402
@@ -52,8 +53,9 @@ def load_config(path: str | None) -> dict:
         return {}
 
 
-def run_pipeline(config: dict) -> dict:
-    reference_dt = datetime.now(timezone.utc)
+def run_pipeline(config: dict, reference_dt: datetime | None = None) -> dict:
+    reference_dt = reference_dt or datetime.now(timezone.utc)
+    user_profile = profile_mod.load(config.get("profile_path"))
     discovered = discovery_mod.discover(config)
 
     by_product: dict[str, list] = {}
@@ -78,7 +80,7 @@ def run_pipeline(config: dict) -> dict:
             coverage.append(_coverage(d, [], SRC_FAILED, str(exc)))
             continue
         normalize_mod.normalize_all(convs)
-        understand_mod.understand_all(convs, reference_dt)
+        understand_mod.understand_all(convs, reference_dt, user_profile)
         by_product[d.name] = convs
         all_conversations.extend(convs)
         coverage.append(_coverage(d, convs, _status_for(d, convs)))
@@ -189,7 +191,8 @@ def cmd_import(args) -> int:
     config = load_config(args.config)
     conversations = importer.import_path(args.file, product=args.product)
     normalize_mod.normalize_all(conversations)
-    understand_mod.understand_all(conversations)
+    user_profile = profile_mod.load(config.get("profile_path"))
+    understand_mod.understand_all(conversations, profile=user_profile)
     classify_mod.classify_all(conversations)
     out_path = Path(args.out) if args.out else Path("imported_snapshot.json")
     _write_json(str(out_path), {
