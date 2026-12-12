@@ -1,17 +1,11 @@
-"""Importer for official exports of encrypted products.
-
-Products such as TRAE and Doubao keep local data encrypted, but they offer an
-official export. This reusable importer reads an exported JSON / JSONL file,
-a folder of them, or a zip archive (in memory, nothing extracted to disk), and
-maps the common export shapes onto the unified Conversation model. It is
-deliberately permissive about field names so it can be reused across vendors.
-"""
+"""导入官方导出的 JSON、JSONL 或 ZIP 文件，只解析支持的对话数据。"""
 from __future__ import annotations
 
-import io
 import json
+import warnings
 import zipfile
 from pathlib import Path
+from typing import BinaryIO, Iterable
 
 from core import parse_ts, stable_id
 from models import (COVERAGE_FULL, KIND_TEXT, Message, ROLE_ASSISTANT,
@@ -20,55 +14,76 @@ from models import (COVERAGE_FULL, KIND_TEXT, Message, ROLE_ASSISTANT,
 
 def import_path(path: str, product: str = "generic") -> list[Conversation]:
     target = Path(path)
-    if target.is_dir():
-        files = [p for p in target.rglob("*") if p.is_file()]
-        return _from_files([(p.name, p.read_bytes()) for p in files], product)
-    if target.suffix.lower() == ".zip":
-        with zipfile.ZipFile(target) as zf:
-            entries = [(n, zf.read(n)) for n in zf.namelist()
-                       if not n.endswith("/")]
-        return _from_files(entries, product)
-    return _from_files(
-        [(target.name, target.read_bytes())], product)
-
-
-def _from_files(entries: list[tuple[str, bytes]], product: str
-                ) -> list[Conversation]:
     out: list[Conversation] = []
-    for name, raw in entries:
-        if not name.lower().endswith((".json", ".jsonl")):
+    suffixes = (".json", ".jsonl")
+    if target.suffix.lower() == ".zip" and target.is_file():
+        with zipfile.ZipFile(target) as archive:
+            for entry in archive.infolist():
+                if entry.is_dir() or not entry.filename.lower().endswith(suffixes):
+                    continue
+                with archive.open(entry) as stream:
+                    out.extend(_read_export(stream, entry.filename, product))
+        return out
+
+    paths = sorted(target.rglob("*")) if target.is_dir() else [target]
+    for file in paths:
+        if file.suffix.lower() not in suffixes or file.is_dir():
             continue
-        text = raw.decode("utf-8", errors="replace").strip()
-        if not text:
-            continue
-        try:
-            if name.lower().endswith(".jsonl"):
-                rows = [json.loads(line) for line in text.splitlines() if line.strip()]
-            else:
-                loaded = json.loads(text)
-                rows = loaded if isinstance(loaded, list) else [loaded]
-        except json.JSONDecodeError:
-            continue
-        out.extend(_rows_to_conversations(rows, product))
+        with file.open("rb") as stream:
+            out.extend(_read_export(stream, file.name, product))
     return out
 
 
-def _rows_to_conversations(rows: list, product: str) -> list[Conversation]:
+def _jsonl_rows(stream: BinaryIO) -> Iterable[object]:
+    skipped = 0
+    for line in stream:
+        if not line.strip():
+            continue
+        try:
+            yield json.loads(line.decode("utf-8-sig"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            skipped += 1
+    if skipped:
+        warnings.warn(f"已跳过 {skipped} 行无效的 JSONL 数据。", stacklevel=2)
+
+
+def _read_export(stream: BinaryIO, name: str, product: str) -> list[Conversation]:
+    if name.lower().endswith(".jsonl"):
+        return _rows_to_conversations(_jsonl_rows(stream), product)
+    try:
+        loaded = json.load(stream)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        warnings.warn("已跳过一份格式无效的 JSON 文件。", stacklevel=2)
+        return []
+    return _rows_to_conversations(loaded if isinstance(loaded, list) else [loaded], product)
+
+
+def _fallback_id(product: str, row: object) -> str:
+    # 导出目录和文件名变化时仍能识别同一内容。
+    payload = json.dumps(row, sort_keys=True, separators=(",", ":"))
+    return "export-" + stable_id(product, payload)
+
+
+def _rows_to_conversations(rows: Iterable[object], product: str) -> list[Conversation]:
     conversations = []
+    messages = []
     for row in rows:
         if not isinstance(row, dict):
             continue
-        # Shape A: an object that already groups messages.
-        nested = row.get("messages") or row.get("conversations") or row.get("turns")
-        if isinstance(nested, list):
-            conversations.append(_build(
-                row.get("id") or row.get("topic_id") or str(len(conversations)),
-                row.get("title", ""), nested, product))
+        nested = next((row[k] for k in ("messages", "conversations", "turns")
+                       if isinstance(row.get(k), list) and row[k]), None)
+        if nested is None:
+            if "role" in row or "author" in row:
+                messages.append(row)
             continue
-        # Shape B: bare message rows; collect them into one conversation.
-        conversations.append(_build(
-            f"export-{len(conversations)}", "", rows, product))
-        break
+        cid = row.get("id")
+        if cid in (None, ""):
+            cid = row.get("topic_id")
+        if cid in (None, ""):
+            cid = _fallback_id(product, row)
+        conversations.append(_build(cid, row.get("title", ""), nested, product))
+    if messages:
+        conversations.append(_build(_fallback_id(product, messages), "", messages, product))
     return [c for c in conversations if c.messages]
 
 

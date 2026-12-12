@@ -1,0 +1,15 @@
+# 本机运行环境
+__pycache__/
+*.py[cod]
+.venv/
+.env
+# 本地配置、个人导出和生成结果
+/config.json
+/corrections.json
+/imports/
+/exports/
+/private/
+/report.md
+/snapshot.json
+/*_snapshot.json
+/evidence_brief.json

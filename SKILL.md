@@ -3,7 +3,7 @@ name: agent-pulse
 description: 个人行动教练。自动发现并只读扫描本机多个 AI Agent（Codex、Claude Code、Cherry Studio、WorkBuddy、ZCode、TRAE、豆包、Cline、Gemini、编辑器扩展及自定义路径），过滤系统注入与重复上下文，还原每个会话的意图、强调、尝试、产出、卡点与未决事项，再把同一件事跨 Agent 接成时间线，区分事实与推断，按优先级输出贴合用户本人的下一步建议（目标 20 条，证据不足如实写 N 条），并支持用户更正本地保存。当用户问最近在推进什么、哪件事卡住了、今天只做一件事该做什么、想要行动复盘或计划时使用。
 ---
 
-# Agent Pulse
+# 个人行动教练 · Agent Pulse
 
 把散落在多个 AI Agent 里的对话接起来，回答四个问题：**你最近真正想推进哪几件事？走到了哪里？哪件事反复花时间却没跨过关键一步？今天只做一件事，做什么？**
 
@@ -71,7 +71,7 @@ python3 scripts/agent_pulse.py import 导出文件.zip --product trae
 ## 测试
 
 ```bash
-python3 tests/test_pipeline.py
+python3 -B -m unittest discover -s tests -v
 ```
 
 合成回归覆盖：跨三 Agent 接力、失败后成功、目标被取消、标题相似但无关、仅索引无正文、损坏文件隔离、中文路径、重复上下文去重与一次性问答降权。

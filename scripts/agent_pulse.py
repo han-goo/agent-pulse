@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -186,12 +187,21 @@ def cmd_doctor(args) -> int:
 
 
 def cmd_import(args) -> int:
-    config = load_config(args.config)
-    conversations = importer.import_path(args.file, product=args.product)
+    try:
+        conversations = importer.import_path(args.file, product=args.product)
+    except (OSError, zipfile.BadZipFile, RuntimeError) as exc:
+        print(f"导入失败，请检查文件路径、权限和压缩包格式（{type(exc).__name__}）。", file=sys.stderr)
+        return 1
+    if not conversations:
+        print("未读到有效会话，已保留原有快照。", file=sys.stderr)
+        return 1
     normalize_mod.normalize_all(conversations)
     understand_mod.understand_all(conversations)
     classify_mod.classify_all(conversations)
     out_path = Path(args.out) if args.out else Path("imported_snapshot.json")
+    if out_path.resolve() == Path(args.file).resolve():
+        print("输出路径不能与输入文件相同。", file=sys.stderr)
+        return 1
     _write_json(str(out_path), {
         "conversations": conversations, "coverage": [],
         "threads": [], "assessments": [], "recommendations": []})
@@ -208,7 +218,7 @@ def cmd_correct(args) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Agent Pulse")
+    parser = argparse.ArgumentParser(description="个人行动教练 · 发现本地对话、复盘目标并整理行动建议")
     sub = parser.add_subparsers(dest="command", required=True)
 
     scan = sub.add_parser("scan", help="扫描并生成个人行动报告")
